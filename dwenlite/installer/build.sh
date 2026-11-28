@@ -10,3 +10,7 @@ PY
 makensis -V2 dwenlite.nsi
 mv -f Dwenlite-Setup.exe ../public/Dwenlite-Setup.exe
 ls -l ../public/Dwenlite-Setup.exe
+
+# keep the copies the one-line installer downloads in step with these
+mkdir -p public/installer-files
+cp installer/run.ps1 installer/tray.ps1 installer/uninstall.ps1 installer/launch.vbs installer/dwenlite.ico public/installer-files/

@@ -6,6 +6,8 @@ import { Sheet, Tap } from './motion';
 import { sleep } from '../../lib/homeTimer';
 
 // Pair a computer: create it here, then run the small agent on that computer with the shown command.
+const winOneLine = (code) => `& ([scriptblock]::Create((irm ${window.location.origin}/get.ps1))) -Code ${code.slice(0, 4)}-${code.slice(4)}`;
+
 export default function DevicePanel({ devices, reload, onClose }) {
   const [name, setName] = useState('');
   const [shell, setShell] = useState(true);
@@ -168,12 +170,18 @@ export default function DevicePanel({ devices, reload, onClose }) {
                   <div className="rounded-xl bg-black/40 py-3 text-center"><p className="font-mono text-3xl font-bold tracking-[0.25em] text-white" data-testid="pair-code">{pair.code.slice(0, 4)}-{pair.code.slice(4)}</p><p className="mt-1 text-xs text-slate-400">Your code. It works once and runs out in {Math.max(1, Math.ceil((pair.until - now) / 60000))} min.</p></div>
                   {osPick === 'windows' && (
                     <>
-                      <ol className="list-decimal space-y-1.5 pl-5 text-slate-300">
-                        <li><a href="/Dwenlite-Setup.exe" download className="inline-flex items-center gap-1 font-semibold text-violet-300 underline"><Download size={14} /> Download Dwenlite for Windows</a> on that computer and open it.</li>
-                        <li>If Windows says "Windows protected your PC", tap <b>More info</b>, then <b>Run anyway</b>. (The app is new, so Windows has not seen it before.)</li>
-                        <li>At the end of the installer it asks for the code. Type the code above there. That is all.</li>
-                      </ol>
-                      <p className="text-xs text-slate-500">It runs quietly in the background, starts when you sign in, keeps itself up to date, and shows a small icon near the clock. Press Ctrl+Alt+D there to ask Dwenlite something from anywhere.</p>
+                      <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3">
+                        <ol className="list-decimal space-y-1.5 pl-5 text-xs text-slate-300">
+                          <li>On that computer, press the <b>Windows key</b>, type <b>PowerShell</b> and open it.</li>
+                          <li>Paste this one line and press Enter. It sets everything up and connects the computer. Nothing is downloaded to double-click, so Windows shows no warning.</li>
+                        </ol>
+                        <p className="mt-2 select-all break-all rounded-lg bg-black/50 p-2.5 font-mono text-[11px] text-slate-200" data-testid="win-command">{winOneLine(pair.code)}</p>
+                        <Tap onClick={async () => { try { await navigator.clipboard.writeText(winOneLine(pair.code)); toast.success('Copied'); } catch { toast.error('Press and hold the line to copy it.'); } }} className="mt-2 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold hover:bg-slate-700">Copy the line</Tap>
+                      </div>
+                      <p className="text-xs text-slate-500">It runs quietly in the background, starts when you sign in, keeps itself up to date, and shows a small icon near the clock. Press Ctrl+Alt+D there to ask Dwenlite something from anywhere. To remove it later: Settings, Apps, Dwenlite.</p>
+                      <details className="text-xs text-slate-400"><summary className="cursor-pointer text-slate-300">Prefer a normal installer?</summary>
+                        <p className="mt-1.5"><a href="/Dwenlite-Setup.exe" download className="inline-flex items-center gap-1 font-semibold text-violet-300 underline"><Download size={13} /> Download Dwenlite for Windows</a>, open it, and type the code at the end. Windows may say "Windows protected your PC" because the app is new: tap <b>More info</b>, then <b>Run anyway</b>.</p>
+                      </details>
                     </>
                   )}
                   {osPick !== 'windows' && (
