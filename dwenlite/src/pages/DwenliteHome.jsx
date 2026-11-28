@@ -569,15 +569,22 @@ export default function DwenliteHome() {
       cloudDown.current = true; return false;
     }
   }
+  // a message waiting for the running task to read it can be started as its own task right now
+  async function sendNowFromBubble(m) {
+    const toId = m.toRun || (runRef.current && runRef.current.id);
+    try { const r = await homeCall('run_unsay', { id: toId, text: m.text }); if (!r.removed) { toast('It has just been picked up by the running task.'); return; } } catch { /* start it anyway */ }
+    sayWait.current = sayWait.current.filter((x) => x.id !== m.id);
+    sendParallel(m.text, m.id);
+  }
   async function sayToRun(text, toId) {
     setInput('');
     const id = uid(); add({ id, type: 'user', text, status: 'sending' });
-    try { const r = await homeCall('run_say', { id: toId || runRef.current.id, text }); patch(id, { status: 'sent', seq: r.seq || 0 }); sayWait.current.push({ id, seq: r.seq || 0 }); } catch (e) { patch(id, { status: 'failed' }); toast.error(e.message); }
+    try { const r = await homeCall('run_say', { id: toId || runRef.current.id, text }); patch(id, { status: 'sent', seq: r.seq || 0, toRun: toId || runRef.current.id }); sayWait.current.push({ id, seq: r.seq || 0 }); } catch (e) { patch(id, { status: 'failed' }); toast.error(e.message); }
   }
   // "Send now": a separate task that runs next to the current one
-  async function sendParallel() {
-    const t = input.trim(); if (!t) return; setInput('');
-    const id = uid(); add({ id, type: 'user', text: t, status: 'sending', parallel: true });
+  async function sendParallel(textIn, existingId) {
+    const t = (textIn || input).trim(); if (!t) return; if (!textIn) setInput('');
+    const id = existingId || uid(); if (existingId) patch(id, { status: 'sending', parallel: true, seq: 0 }); else add({ id, type: 'user', text: t, status: 'sending', parallel: true });
     try {
       const r = await homeCall('chat_send', { messages: [{ role: 'user', content: t }], maxSteps: MAX_STEPS, tz: myZone(), projectId: project ? project.id : undefined, googleToken: googleToken() || undefined });
       if (r.fallback || !r.runId) throw new Error('I cannot start a second task right now.');
@@ -815,7 +822,7 @@ export default function DwenliteHome() {
               <div className="rounded-2xl rounded-br-md bg-violet-600 p-3 text-sm">
                 {m.thumbs && m.thumbs.length > 0 && <div className="mb-2 flex flex-wrap gap-2">{m.thumbs.map((u) => <img key={u} src={u} alt="" className="h-20 rounded-lg object-cover" />)}</div>}
                 {m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}
-                {(m.status || m.parallel) && <p className="mt-1 text-right text-[11px] text-violet-200/80">{m.parallel && 'Separate task · '}{m.status === 'sending' ? 'Sending…' : m.status === 'sent' ? '✓ Sent' : m.status === 'seen' ? '✓✓ Seen' : m.status === 'failed' ? 'Not sent' : ''}</p>}
+                {(m.status || m.parallel) && <p className="mt-1 text-right text-[11px] text-violet-200/80">{m.parallel && 'Separate task · '}{m.status === 'sent' && m.seq && !m.parallel && <button type="button" onClick={() => sendNowFromBubble(m)} className="mr-2 rounded-md border border-violet-300/40 px-1.5 py-0.5 text-[11px] font-semibold text-violet-100 hover:bg-white/10">Send now</button>}{m.status === 'sending' ? 'Sending…' : m.status === 'sent' ? '✓ Sent' : m.status === 'seen' ? '✓✓ Seen' : m.status === 'failed' ? 'Not sent' : ''}</p>}
               </div>
             </Appear>
           );

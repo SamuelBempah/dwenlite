@@ -1500,6 +1500,13 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
             await ref.update({ steer: [...(snap.data().steer || []), text].slice(-5), steerSent: seq });
             return res.status(200).json({ ok: true, seq });
           }
+          if (action === "run_unsay") { // takes a message back before the running task has read it
+            const ref = db.collection("homeRuns").doc(String(body.id || "x")); const snap = await ref.get();
+            if (!snap.exists || snap.data().ownerUid !== uid) return res.status(404).json({ error: "No such task." });
+            const list = [...(snap.data().steer || [])]; const k = list.lastIndexOf(clip(body.text, 1000).trim());
+            if (k < 0) return res.status(200).json({ removed: false });
+            list.splice(k, 1); await ref.update({ steer: list }); return res.status(200).json({ removed: true });
+          }
           if (action === "run_active") {
             const q = await db.collection("homeRuns").where("ownerUid", "==", uid).get();
             return res.status(200).json({ runs: q.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => r.kind === "chat" && ["queued", "running", "waiting"].includes(r.status)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 10).map((r) => ({ id: r.id, name: r.name, status: r.status, note: r.note || "", startedAt: r.startedAt || r.createdAt, chatId: r.chatId || "", eventCount: r.eventCount || 0 })) });
