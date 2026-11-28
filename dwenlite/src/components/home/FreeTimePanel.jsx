@@ -19,9 +19,9 @@ function Switch({ on, onClick, label, hint, disabled }) {
 
 // Free time: the assistant lives its own day between conversations. Off until the owner switches it on.
 export default function FreeTimePanel({ devices, onClose, onTalk }) {
-  const [a, setA] = useState(null); const [entries, setEntries] = useState(null); const [running, setRunning] = useState(false);
+  const [stale, setStale] = useState(false); const [a, setA] = useState(null); const [entries, setEntries] = useState(null); const [running, setRunning] = useState(false);
   const load = () => homeCall('journal_list').then((r) => setEntries(r.entries || [])).catch(() => setEntries([]));
-  useEffect(() => { homeCall('autonomy_get').then(setA).catch((e) => toast.error(e.message)); load(); }, []);
+  useEffect(() => { homeCall('autonomy_get').then(setA).catch((e) => { if (/unknown action/i.test(e.message || '')) setStale(true); else toast.error(e.message); }); load(); }, []);
   const save = async (patch) => { const next = { ...a, ...patch }; setA(next); try { await homeCall('autonomy_set', { settings: patch }); } catch (e) { toast.error(e.message); } };
   const runNow = async () => {
     setRunning(true);
@@ -36,7 +36,8 @@ export default function FreeTimePanel({ devices, onClose, onTalk }) {
       <div>
         <div className="mb-1 flex items-center justify-between"><h2 className="flex items-center gap-2 text-lg font-bold"><Sparkles size={18} className="text-violet-300" /> Free time</h2><button onClick={onClose} aria-label="Close"><X size={22} className="text-slate-400" /></button></div>
         <p className="mb-3 text-sm text-slate-400">When this is on, Dwenlite spends time on its own while you are away: it looks things up, explores what interests it, keeps a journal, and may ask to talk. With a computer and the switches below it can also watch videos and play games. It never signs in itself, posts, messages anyone, spends money or deletes anything.</p>
-        {!a && <p className="animate-pulse text-sm text-slate-400">Loading...</p>}
+        {stale && <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-100">Free time is not available yet. The server has not been updated with it. Once it is updated, the switch will work here.</p>}
+        {!a && !stale && <p className="animate-pulse text-sm text-slate-400">Loading...</p>}
         {a && (
           <div className="space-y-3 rounded-2xl border border-white/10 bg-slate-900/60 p-3 text-sm">
             <Switch on={a.on} onClick={() => save({ on: !a.on })} label="Let it have free time" hint="Off until you turn it on." />
