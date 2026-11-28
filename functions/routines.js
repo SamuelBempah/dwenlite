@@ -64,7 +64,7 @@ function allowedUnattended(name, args = {}, allowActions = false) {
 function allowedFree(name, args = {}, o = {}) {
   if (["web_search", "read_page", "update_plan", "remember", "screenshot", "list_windows", "system_info", "pc_health"].includes(name)) return true;
   if (name === "browser") return SAFE.browser.has(args.action) || (!!o.web && ["click", "type", "press", "scroll", "back", "open", "read", "tabs", "screenshot", "close"].includes(args.action));
-  if (o.games && ["click", "type_text", "press_key", "scroll", "open_app"].includes(name)) return true;
+  if ((o.games || o.music) && ["click", "type_text", "press_key", "scroll", "open_app"].includes(name)) return true;
   if (o.changes && ["write_file", "run_shell", "read_file", "list_dir"].includes(name)) return true;
   return false;
 }
