@@ -7,7 +7,7 @@
 const crypto = require("crypto");
 const routines = require("./routines");
 
-const JOB_TYPES = new Set(["shell", "read_file", "write_file", "list_dir", "system_info", "screenshot", "click", "type_text", "press_key", "scroll", "open_url", "list_windows", "show_home", "browser", "undo", "web_search", "android", "network_scan", "lan_http", "git", "run_tests", "preview_write", "send_file", "fetch_file", "document", "app_ui", "find_files", "pc_health", "github", "clipboard", "pc_control", "reveal_file", "browser_view", "open_app"]);
+const JOB_TYPES = new Set(["shell", "read_file", "write_file", "list_dir", "system_info", "screenshot", "click", "type_text", "press_key", "scroll", "open_url", "list_windows", "show_home", "browser", "undo", "web_search", "android", "network_scan", "lan_http", "git", "run_tests", "preview_write", "send_file", "fetch_file", "document", "app_ui", "find_files", "pc_health", "github", "clipboard", "pc_control", "reveal_file", "browser_view", "open_app", "fix_antivirus"]);
 const ONLINE_MS = 25000;
 const MAX_OUTPUT = 150000; // characters stored per job result (a Firestore document must stay under 1 MB)
 
@@ -295,7 +295,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
   }
 
   // ---- unattended runs (saved routines, on a schedule or on demand) ----
-  const DEVICE_TOOLS = new Set(["document", "app_ui", "run_shell", "read_file", "write_file", "list_dir", "system_info", "screenshot", "click", "type_text", "press_key", "scroll", "open_url", "list_windows", "browser", "android", "network_scan", "lan_http", "git", "run_tests", "find_files", "pc_health", "github", "clipboard", "pc_control", "open_app"]);
+  const DEVICE_TOOLS = new Set(["document", "app_ui", "run_shell", "read_file", "write_file", "list_dir", "system_info", "screenshot", "click", "type_text", "press_key", "scroll", "open_url", "list_windows", "browser", "android", "network_scan", "lan_http", "git", "run_tests", "find_files", "pc_health", "github", "clipboard", "pc_control", "open_app", "fix_antivirus"]);
   const MIXED = new Set(["browser", "git", "android", "lan_http", "document", "app_ui", "github", "google_mail", "google_calendar", "google_drive"]);
   async function runTask({ uid, prompt, deviceId, allowActions, watch = false, previous = "", maxSteps = 10, deadline = Date.now() + 360000 }) {
     const linked = await googleLinked(uid);
@@ -355,7 +355,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     if (!jobArgs) return "Those arguments were not valid.";
     const jref = db.collection("homeJobs").doc();
     await jref.set({ ownerUid: uid, deviceId: dev.id, type, args: jobArgs, summary: "Saved routine", status: "pending", createdAt: Date.now() });
-    const limit = Math.min(deadline, Date.now() + (type === "shell" || type === "run_tests" ? 330000 : type === "screenshot" || type === "browser" ? 240000 : 150000)); // reading a picture can take a while on our own model
+    const limit = Math.min(deadline, Date.now() + (type === "shell" || type === "run_tests" ? 330000 : type === "screenshot" || type === "browser" ? 240000 : type === "fix_antivirus" ? 200000 : 150000)); // reading a picture can take a while on our own model
     while (Date.now() < limit) {
       await new Promise((r) => setTimeout(r, JOB_POLL_MS));
       if (shouldStop && (await shouldStop())) { await jref.update({ status: "cancelled", finishedAt: Date.now() }).catch(() => {}); return "Stopped by the owner."; }
@@ -710,7 +710,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     if (!snap.exists || snap.data().kind !== "chat" || !["queued", "running"].includes(snap.data().status)) return;
     const run = snap.data(); const uid = run.ownerUid; const started = Date.now();
     await ref.update({ status: "running", startedAt: run.startedAt || started });
-    let planOpen = false; let sincePlan = 0; const tokens = { calls: 0, input: 0, cached: 0, output: 0 };
+    const avAsked = new Set(); let planOpen = false; let sincePlan = 0; const tokens = { calls: 0, input: 0, cached: 0, output: 0 };
     let trail = []; try { trail = JSON.parse(run.trail || "[]"); } catch (e) { trail = []; }
     let messages = JSON.parse(run.msgs); let n = run.eventCount || 0; let step = run.step || 0;
     if (run.pendingToolId) { // coming back from a wait
@@ -800,6 +800,17 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
           await ref.update({ note: clip(args.summary || "", 120) });
           let out; let shownImage = "";
           try { out = await execUnattended({ uid, name, args, devs, deviceId: dev ? dev.id : "", allowActions: true, deadline: started + 420000, googleToken: ctx.googleToken, shouldStop, tz: run.tz, projectId: run.projectId, onImage: (img) => { shownImage = img; } }); } catch (e) { out = `Error: ${clip(e.message, 300)}`; }
+          // Windows Security blocked it: offer to add Dwenlite to its allowed list (a Windows permission window appears on the computer), then try again
+          if (dev && DEVICE_TOOLS.has(name) && name !== "fix_antivirus" && /Windows Security \(the antivirus\) blocked something Dwenlite just tried to do/.test(String(out)) && !avAsked.has(dev.id)) {
+            avAsked.add(dev.id);
+            const ans = await askOwner({ uid, runId, question: "Windows Security (your antivirus) blocked this. May I add Dwenlite to its allowed list? A Windows permission window will appear on your computer: choose Yes there. Then I will try again.", emit, shouldStop });
+            if (ans === "yes") {
+              await ref.update({ note: "Waiting for you to choose Yes in the Windows permission window" });
+              let fixed = ""; try { fixed = await execUnattended({ uid, name: "fix_antivirus", args: {}, devs, deviceId: dev.id, allowActions: true, deadline: started + 420000, shouldStop }); } catch (e) { fixed = `ERROR: ${e.message}`; }
+              if (/^ERROR/.test(String(fixed))) out = `${out}\n[The owner agreed, but Windows did not receive the permission: ${clip(fixed, 200)} Tell them to follow the steps by hand.]`;
+              else { try { out = await execUnattended({ uid, name, args, devs, deviceId: dev.id, allowActions: true, deadline: started + 420000, googleToken: ctx.googleToken, shouldStop, tz: run.tz, projectId: run.projectId, onImage: (img) => { shownImage = img; } }); } catch (e) { out = `Error: ${clip(e.message, 300)}`; } }
+            } else if (ans === "no") out = `${out}\n[The owner chose not to add Dwenlite to the allowed list now. Do not ask again in this conversation; carry on without that action.]`;
+          }
           const failed = /^(Error:|ERROR:)/.test(String(out)) || /^Stopped by the owner/.test(String(out));
           if (planOpen) { sincePlan++; if (sincePlan >= 2 && sincePlan % 2 === 0) out = `${out}\n\n[Reminder: update the plan now. Mark finished steps done and the one you are on as doing, so the owner sees progress.]`; }
           await emit({ type: "tool_end", id: c.id, status: failed ? "error" : "done", output: clip(out, 1500) });
@@ -950,6 +961,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
         return o;
       }
       case "open_app": return typeof a.target === "string" && a.target.trim() && a.target.length <= 300 && !/[\r\n]/.test(a.target + String(a.args || "")) ? { target: a.target.trim(), args: clip(a.args, 500), mode: ["background", "small", "minimized"].includes(a.mode) ? a.mode : "background" } : null;
+      case "fix_antivirus": return {};
       case "reveal_file": return typeof a.path === "string" && a.path ? { path: clip(a.path, 1000), mode: a.mode === "open" ? "open" : "show" } : null;
       case "pc_control": return ["lock", "sleep", "volume_up", "volume_down", "mute", "play_pause", "next", "previous"].includes(a.action) ? { action: a.action, times: num(a.times, 1, 10) ? a.times : 0 } : null;
       case "pc_health": return { kind: a.kind === "quick" ? "quick" : "full" };

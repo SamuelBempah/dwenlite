@@ -56,7 +56,7 @@ function allowedUnattended(name, args = {}, allowActions = false) {
   if (name === "google_drive") return allowActions || ["search", "recent", "read"].includes(args.action);
   if (name.startsWith("google_")) return !!allowActions;
   if (name === "lan_http") return allowActions || String(args.method || "GET").toUpperCase() === "GET";
-  if (["run_shell", "write_file", "click", "type_text", "press_key", "scroll", "open_url", "run_tests", "send_file", "clipboard", "pc_control", "open_app"].includes(name)) return !!allowActions;
+  if (["run_shell", "write_file", "click", "type_text", "press_key", "scroll", "open_url", "run_tests", "send_file", "clipboard", "pc_control", "open_app", "fix_antivirus"].includes(name)) return !!allowActions;
   return false;
 }
 

@@ -1,3 +1,4 @@
+/* global __BUILD_ID__ */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Home, Monitor, Brain, SlidersHorizontal, RotateCcw, History, Repeat, Mic, Volume2, VolumeX, Bell, BookmarkPlus, FileUp, MessagesSquare, Radio, Mail, Paperclip, Camera, Send, Square, X, Wifi, WifiOff, ShieldAlert, Trash2, Sparkles, CalendarCheck, Globe, MoreHorizontal } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -149,6 +150,8 @@ export default function DwenliteHome() {
   devicesRef.current = devices;
   modeRef.current = mode;
 
+  const sendChecked = useRef(false);
+  useEffect(() => { try { const d = sessionStorage.getItem('dw_draft'); if (d) { sessionStorage.removeItem('dw_draft'); setInput(d); } } catch { /* nothing to restore */ } }, []);
   const add = (item) => setItems((p) => [...p, item]);
   useEffect(() => { itemsRef.current = items; }, [items]);
   const patch = useCallback((id, p) => setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...p } : i))), []);
@@ -471,10 +474,38 @@ export default function DwenliteHome() {
     setImages((p) => [...p, ...list.map((file) => ({ id: uid(), file, url: URL.createObjectURL(file) }))].slice(0, 4));
   };
 
+  // before a task starts: is this page, or the helper on the computer, out of date? If so, say so and update first
+  async function updateIfOutdated(text) {
+    let v; try { const r = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' }); if (!r.ok) return false; v = await r.json(); } catch { return false; }
+    if (!v || !v.id) return false;
+    if (typeof __BUILD_ID__ !== 'undefined' && v.id !== __BUILD_ID__) {
+      add({ id: uid(), type: 'info', text: 'A newer version of Dwenlite is ready. I am updating now and will be right back.' });
+      try { sessionStorage.setItem('dw_draft', text); } catch { /* the message is just not kept */ }
+      await saveNow();
+      try { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map((g) => g.unregister())); const ks = await caches.keys(); await Promise.all(ks.map((k) => caches.delete(k))); } catch { /* reload anyway */ }
+      location.reload(); return true;
+    }
+    const cmp = (a, b) => { const x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); } return 0; };
+    try {
+      const old = ((await homeCall('device_list')).devices || []).filter((d) => d.online && v.helper && cmp(d.agentVersion, v.helper) < 0);
+      if (!old.length) return false;
+      const note = uid();
+      add({ id: note, type: 'info', text: `The Dwenlite helper on ${old.map((d) => d.name || d.hostname || 'your computer').join(', ')} is out of date. I am updating it now, this takes under a minute.` });
+      await Promise.all(old.map((d) => homeCall('device_update_helper', { id: d.id }).catch(() => null)));
+      for (let i = 0; i < 30; i++) {
+        await sleep(2500);
+        let now; try { now = (await homeCall('device_list')).devices || []; } catch { continue; }
+        if (old.every((d) => { const n = now.find((x) => x.id === d.id); return n && n.online && cmp(n.agentVersion, v.helper) >= 0; })) { patch(note, { text: 'The helper is updated.' }); loadDevices(); return false; }
+      }
+      patch(note, { text: 'The helper is still updating. I will carry on, it will finish in the background.' });
+    } catch { /* never block a message on this */ }
+    return false;
+  }
   async function send(textOverride) {
     let t = (textOverride ?? input).trim();
     if (runRef.current && t) { await sayToRun(t); return; }
     if (busy || (!t && !images.length)) return;
+    if (!sendChecked.current) { sendChecked.current = true; setBusy(true); const reloading = await updateIfOutdated(t); sendChecked.current = false; setBusy(false); if (reloading) return; }
     micRef.current && micRef.current.stop(); setListening(false);
     lastPrompt.current = t;
     const imgs = images;

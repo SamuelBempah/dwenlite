@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.23.0';
+export const VERSION = '2.24.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1941,6 +1941,14 @@ export function createAgent(opts) {
       if (IS_MAC) { await run('open', ['-g', ...(mode === 'minimized' ? ['-j'] : []), ...(/^[\w .-]+$/.test(target) && !target.includes('/') ? ['-a', target] : [target]), ...(argText ? ['--args', ...argText.split(/\s+/)] : [])], { timeout: 20000 }); return `Opened ${target} in the background.`; }
       const child = spawn(target, argText ? argText.split(/\s+/) : [], { detached: true, stdio: 'ignore' }); child.on('error', () => {}); child.unref(); await sleep(500);
       return `Started ${target}.`;
+    },
+    async fix_antivirus() { // add Dwenlite's folder to Windows Security's allowed list: Windows shows a permission window, and the owner chooses Yes
+      needShell();
+      if (!IS_WIN) return 'This is only needed on Windows.';
+      const file = psFile('allow', "try { Add-MpPreference -ExclusionPath (Join-Path $env:LOCALAPPDATA 'Dwenlite'); exit 0 } catch { exit 7 }");
+      const outer = `try { $p = Start-Process -FilePath powershell.exe -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','${file.replace(/'/g, "''")}'; exit $p.ExitCode } catch { exit 5 }`;
+      try { await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', outer], { timeout: 170000 }); return "Done. Dwenlite's folder is now on Windows Security's allowed list."; }
+      catch (e) { throw new Error(e.code === 5 ? 'The Windows permission window was declined or not answered, so nothing was changed.' : e.code === 7 ? 'Windows would not add the exception.' : `Could not ask Windows for permission (${String(e.message).slice(0, 120)}).`); }
     },
     async clipboard(a) {
       needShell();
