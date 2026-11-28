@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.19.0';
+export const VERSION = '2.20.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -93,9 +93,9 @@ export function pngSize(buf) {
 }
 export const imageSize = (buf) => jpegSize(buf) || pngSize(buf);
 
-function run(cmd, args, { timeout = 30000, input } = {}) {
+function run(cmd, args, { timeout = 30000, input, env } = {}) {
   return new Promise((resolve, reject) => {
-    const p = execFile(cmd, args, { timeout, maxBuffer: 20 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+    const p = execFile(cmd, args, { timeout, maxBuffer: 20 * 1024 * 1024, windowsHide: true, ...(env ? { env: { ...process.env, ...env } } : {}) }, (err, stdout, stderr) => {
       if (err) { err.stdout = stdout; err.stderr = stderr; return reject(err); }
       resolve({ stdout: String(stdout), stderr: String(stderr) });
     });
@@ -183,6 +183,42 @@ public class DwenNative {
 }
 "@
 [DwenNative]::SetProcessDPIAware() | Out-Null
+`;
+// For taking a picture of one window: only the few window functions that needs (no mouse or keyboard functions).
+const PS_DPI_SHOT = `Add-Type @"
+using System; using System.Runtime.InteropServices;
+public class DwenNative {
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+}
+"@
+[DwenNative]::SetProcessDPIAware() | Out-Null
+`;
+// The whole screen, with nothing but the plain .NET drawing classes: no compiled code and no Windows API calls, which is far less likely to alarm an antivirus.
+// (It is started with the high-DPI setting in its environment, so the picture is the real size of the screen.)
+const PS_SHOT_SIMPLE = `param([string]$Out,[int]$MaxW)
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height
+$g=[System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)
+$w=$b.Width; $h=$b.Height
+if ($w -gt $MaxW) { $h=[int]($h*$MaxW/$w); $w=$MaxW }
+$small=New-Object System.Drawing.Bitmap $w,$h
+$g2=[System.Drawing.Graphics]::FromImage($small)
+$g2.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$g2.DrawImage($bmp,0,0,$w,$h)
+$enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+$ep=New-Object System.Drawing.Imaging.EncoderParameters 1
+$ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality),([int64]60)
+$small.Save($Out,$enc,$ep)
+Write-Output ("{0}x{1}x0x0|" -f $b.Width,$b.Height)
 `;
 const PS_FIND = `Add-Type @"
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
@@ -330,7 +366,7 @@ Write-Output ("Opened '{0}' ({1}) {2}. Use app='{3}' with the screen tools; it s
 const PS_SHOT = `param([string]$Out,[int]$MaxW,[string]$App)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-${PS_DPI}
+${PS_DPI_SHOT}
 ${PS_FIND}
 $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $offX=0; $offY=0
@@ -475,8 +511,14 @@ switch ($Action) {
   }
 }
 `;
-const psFile = (name, content) => { const f = path.join(os.tmpdir(), `dwenlite-${name}.ps1`); fs.writeFileSync(f, content); return f; };
-const ps = (file, args) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], { timeout: 30000 });
+// The small PowerShell scripts live in one fixed folder inside Dwenlite's own folder (written only when they change), so a single antivirus exclusion for that folder covers them.
+const psDir = () => { const d = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Dwenlite', 'scripts') : os.tmpdir(); try { fs.mkdirSync(d, { recursive: true }); return d; } catch { return os.tmpdir(); } };
+const psFile = (name, content) => { const f = path.join(psDir(), `dwenlite-${name}.ps1`); try { if (fs.readFileSync(f, 'utf8') === content) return f; } catch { /* not there yet */ } fs.writeFileSync(f, content); return f; };
+export const AV_BLOCK = /malicious content|blocked by your antivirus|contains a virus|potentially unwanted|ScriptContainedMaliciousContent/i;
+const ps = (file, args, env) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], { timeout: 30000, env }).catch((e) => {
+  if (AV_BLOCK.test(String(e.stderr || '') + String(e.message || ''))) { const x = new Error("Your antivirus blocked one of Dwenlite's helper scripts. Open Windows Security, then Virus & threat protection, then Manage settings, then Exclusions, and add the folder %LOCALAPPDATA%\\Dwenlite. Also restore anything it quarantined from Protection history (Allow on device)."); x.av = true; throw x; }
+  throw e;
+});
 
 // ----------------------------------------------------------------------------- web search from this computer (a home connection is not blocked the way a cloud server is)
 const decodeHtml = (s) => String(s).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;|&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
@@ -1277,11 +1319,15 @@ export async function ollamaSee({ b64, prompt, model, base = OLLAMA(), fetchFn =
 const LOCAL_PROMPT = 'You are the eyes of an AI that operates a computer. Describe this screenshot concisely: the active window or app, the visible text that matters, any errors (verbatim) and what is clickable or typeable that is relevant to the instruction. For every control you mention that can be clicked, give its centre on a 0-1000 grid as: label @ x,y (x across, y down). Do not invent controls that are not visible.';
 
 // Taking a picture of one window: if the window is not there under that name, show the whole screen instead of failing; if the grab hiccups, try once more.
-export async function grabWithFallback(grab, app, pause = (ms) => new Promise((r) => setTimeout(r, ms))) {
+export async function grabWithFallback(grab, app, pause = (ms) => new Promise((r) => setTimeout(r, ms)), simple = null) {
   try { return { r: await grab(app), note: '' }; }
   catch (e1) {
     const why = String(e1.stderr || e1.message);
-    if (app && /Could not find a window|only '.*' window is the Dwenlite/i.test(why)) return { r: await grab(''), note: `[There is no window called "${String(app).slice(0, 60)}" right now, so this is the whole screen.]` };
+    if (e1.av) { // the antivirus did not like the window-capture script: the plain whole-screen picture still works
+      if (app && simple) return { r: await simple(), note: '[The antivirus blocked the way of looking at one window, so this is the whole screen.]' };
+      throw e1;
+    }
+    if (app && /Could not find a window|only '.*' window is the Dwenlite/i.test(why)) return { r: await (simple ? simple() : grab('')), note: `[There is no window called "${String(app).slice(0, 60)}" right now, so this is the whole screen.]` };
     if (/Could not find a window/i.test(why)) throw e1;
     await pause(800); return { r: await grab(app), note: '' };
   }
@@ -2060,8 +2106,9 @@ Start-Process $u`;
       let notFoundNote = ''; let shotTitle = ''; let offX = 0; let offY = 0; let screenW; let screenH; let pointsW; let pointsH; let file = out;
       try {
         if (IS_WIN) {
-          const grab = (app) => ps(psFile('shot', PS_SHOT), ['-Out', out, '-MaxW', '1024', ...(app ? ['-App', String(app)] : [])]); // (an empty text would be lost on the way to PowerShell, so the app is only passed when there is one)
-          const got = await grabWithFallback(grab, a.app); const r = got.r; notFoundNote = got.note;
+          const simple = () => ps(psFile('shotq', PS_SHOT_SIMPLE), ['-Out', out, '-MaxW', '1024'], { __COMPAT_LAYER: 'HIGHDPIAWARE' });
+          const grab = (app) => (app ? ps(psFile('shot', PS_SHOT), ['-Out', out, '-MaxW', '1024', '-App', String(app)]) : simple()); // the whole screen needs no special Windows calls
+          const got = await grabWithFallback(grab, a.app, undefined, simple); const r = got.r; notFoundNote = got.note;
           const [dims, ttl] = r.stdout.trim().split('|'); [screenW, screenH, offX, offY] = dims.split('x').map(Number); shotTitle = (ttl || '').trim();
         } else if (IS_MAC) {
           await run('screencapture', ['-x', '-t', 'jpg', out]);
