@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.17.0';
+export const VERSION = '2.18.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1464,7 +1464,7 @@ export function createAgent(opts) {
     tryNext();
   }
   // ---- reading a picture: the online image models first (fast); this computer's own as a free backup, or first if the owner chose that ----
-  const localVis = { mode: 'fallback', model: '', checked: 0, wanted: '' }; // the shared image model first; a model on this computer only as a backup, unless the owner chose otherwise
+  const localVis = { mode: 'off', model: '', checked: 0, wanted: '' }; // pictures are read by the one online image model; a model on this computer is only used if the owner turns it on
   let seeChain = Promise.resolve();
   async function readyLocalModel() { // is a picture-reading model installed? (asked at most once a minute)
     if (Date.now() - localVis.checked < 60000) return localVis.model;

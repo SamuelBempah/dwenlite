@@ -133,8 +133,6 @@ function create({ admin, db, logger, axios, cors, onRequest, onSchedule, onTaskD
   const adminsApi = admins || require("./admins").create({ db, ADMIN_EMAILS });
   const JOB_POLL_MS = 1500;
   const NEVER = 9e15; // nextRun for routines that are not scheduled
-  const GEMINI_API_KEY = defineString("GEMINI_API_KEY", { default: "none" });
-  const GEMINI_MODEL = defineString("GEMINI_MODEL", { default: "gemini-3.5-flash" });
 
   // Anyone signed in may use Home (no admin list). To protect the AI budget each person gets a daily allowance.
   const SERVER_TOOLS = new Set(["reminder", "todo", "project_note", "suggest_memory", "notify_phone", "run_when_online"]);
@@ -169,25 +167,14 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
   const hash = (t) => crypto.createHash("sha256").update(String(t)).digest("hex");
   const clip = (t, n) => String(t == null ? "" : t).slice(0, n);
 
-  // ---- vision: free image models turn pictures into text that DeepSeek can use ----
-  // Several providers, tried in order. One that runs out of free quota is skipped for a while and the next one answers.
-  const GROQ_API_KEY = defineString("GROQ_API_KEY", { default: "none" });
-  const GROQ_VISION_MODEL = defineString("GROQ_VISION_MODEL", { default: "qwen/qwen3.8-27b" });
+  // ---- vision: one image model, Qwen on OpenRouter (paid per use, about a third of a cent per picture), turns pictures into text that DeepSeek can use ----
   const OPENROUTER_API_KEY = defineString("OPENROUTER_API_KEY", { default: "none" });
-  const OPENROUTER_VISION_MODEL = defineString("OPENROUTER_VISION_MODEL", { default: "qwen/qwen3-vl-32b-instruct" }); // Qwen vision, paid per use (about a third of a cent per picture)
-  const VISION_DAILY_MAX = defineString("VISION_DAILY_MAX", { default: "3000" }); // a safety cap on how many pictures the paid model reads per day, across everyone
-  const HF_TOKEN = defineString("HF_TOKEN", { default: "none" });
-  const HF_VISION_MODEL = defineString("HF_VISION_MODEL", { default: "Qwen/Qwen2.5-VL-72B-Instruct" });
-  // our own vision model (Qwen), served from a computer or server we control and shared by every user. It is tried first when configured; the online ones are the backup.
-  const OWN_VISION_URL = defineString("OWN_VISION_URL", { default: "none" }); // the address of the vision gateway, like https://my-pc.tailnet.ts.net
-  const OWN_VISION_KEY = defineString("OWN_VISION_KEY", { default: "none" }); // the gateway's secret
-  const OWN_VISION_MODEL = defineString("OWN_VISION_MODEL", { default: "qwen2.5vl:3b" });
-  const OWN_VISION_TIMEOUT = defineString("OWN_VISION_TIMEOUT", { default: "150" }); // seconds to wait for our own model before the backup takes over (a laptop without a graphics card needs a minute or two)
-  const VISION_ORDER = defineString("VISION_ORDER", { default: "own,groq" }); // our own Qwen first (on the vision laptop), then Groq as the backup. Other names that work: openrouter (paid Qwen), gemini, huggingface
+  const OPENROUTER_VISION_MODEL = defineString("OPENROUTER_VISION_MODEL", { default: "qwen/qwen3-vl-32b-instruct" });
+  const VISION_DAILY_MAX = defineString("VISION_DAILY_MAX", { default: "3000" }); // a safety cap on how many pictures are read per day, across everyone
 
   const real = (v) => { const t = String(v == null ? "" : v).trim(); return t && t.toLowerCase() !== "none" ? t : ""; }; // "none" means not set (it stops the deploy from asking)
-  const visionKeys = () => ({ groq: real(GROQ_API_KEY.value()), openrouter: real(OPENROUTER_API_KEY.value()), gemini: real(GEMINI_API_KEY.value()), huggingface: real(HF_TOKEN.value()), own: real(OWN_VISION_URL.value()) && real(OWN_VISION_KEY.value()) ? real(OWN_VISION_KEY.value()) : "" });
-  const hasVision = () => { const k = visionKeys(); return VISION_ORDER.value().split(",").map((x) => x.trim().toLowerCase()).some((x) => k[x]); };
+  const visionKeys = () => ({ openrouter: real(OPENROUTER_API_KEY.value()) });
+  const hasVision = () => !!visionKeys().openrouter;
   const cooldown = {}; // provider -> time (ms) until which it is skipped
   const lastGood = {}; // provider -> the model name that worked last
   const seen = new Map(); // identical picture + question within a minute or two: reuse the answer
@@ -221,47 +208,8 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     const e = new Error(lastErr || "no answer"); e.status = 0; throw e;
   }
 
-  async function geminiVision({ prompt, mime, b64 }) {
-    const key = GEMINI_API_KEY.value();
-    const body = { contents: [{ role: "user", parts: [{ text: prompt }, { inline_data: { mime_type: mime, data: b64 } }] }], generationConfig: { temperature: 0.2, maxOutputTokens: 2048 } };
-    let lastErr = "";
-    for (const model of [...new Set([lastGood.gemini, GEMINI_MODEL.value(), "gemini-2.5-flash", "gemini-2.0-flash"].filter(Boolean))]) {
-      try {
-        const r = await axios.post(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, body, { headers: { "x-goog-api-key": key, "Content-Type": "application/json" }, timeout: 45000 });
-        const text = ((r.data.candidates && r.data.candidates[0] && r.data.candidates[0].content && r.data.candidates[0].content.parts) || []).map((p) => p.text || "").join("").trim();
-        if (text) { lastGood.gemini = model; return text; }
-        lastErr = `${model}: the model returned nothing`;
-      } catch (err) {
-        const { st, msg } = errText(err);
-        lastErr = `${model}: ${st || ""} ${msg}`.trim();
-        const e = new Error(lastErr); e.status = st;
-        if (st === 404) continue;
-        throw e;
-      }
-    }
-    const e = new Error(lastErr || "no answer"); e.status = 0; throw e;
-  }
-
-  // our own model: a quick health check first (a switched-off computer is skipped at once), and never more than two pictures waiting on it
-  let ownHealth = { at: 0, ok: false }; let ownBusy = 0;
-  async function ownVision(a) {
-    const base = OWN_VISION_URL.value().replace(/\/+$/, "");
-    if (Date.now() - ownHealth.at > 30000) {
-      try { await axios.get(`${base}/health`, { headers: { Authorization: `Bearer ${OWN_VISION_KEY.value()}` }, timeout: 4000 }); ownHealth = { at: Date.now(), ok: true }; }
-      catch (e) { ownHealth = { at: Date.now(), ok: false }; }
-    }
-    if (!ownHealth.ok) { const e = new Error("our own image model is not reachable right now"); e.status = 503; throw e; }
-    if (ownBusy >= 2) { const e = new Error("our own image model is busy"); e.status = 429; e.skipCooldown = true; throw e; }
-    ownBusy++;
-    try { return await openAiStyle({ ...a, name: "own", url: `${base}/v1/chat/completions`, key: OWN_VISION_KEY.value(), models: [OWN_VISION_MODEL.value()], timeout: (Number(OWN_VISION_TIMEOUT.value()) || 150) * 1000, maxTokens: Math.min(a.maxTokens || 300, 300) }); }
-    finally { ownBusy--; }
-  }
   const VISION_CALLS = {
-    own: (a) => ownVision(a),
-    groq: (a) => openAiStyle({ ...a, name: "groq", url: "https://api.groq.com/openai/v1/chat/completions", key: GROQ_API_KEY.value(), models: [GROQ_VISION_MODEL.value(), "qwen/qwen3.8-27b", "qwen/qwen3.6-27b", "meta-llama/llama-4-scout-17b-16e-instruct"] }),
     openrouter: (a) => openAiStyle({ ...a, name: "openrouter", url: "https://openrouter.ai/api/v1/chat/completions", key: OPENROUTER_API_KEY.value(), models: [OPENROUTER_VISION_MODEL.value(), "qwen/qwen3-vl-8b-instruct", "qwen/qwen2.5-vl-72b-instruct"], headers: { "HTTP-Referer": "https://www.dwenlite.space", "X-Title": "Dwenlite Home" } }),
-    gemini: (a) => geminiVision(a),
-    huggingface: (a) => openAiStyle({ ...a, name: "huggingface", url: "https://router.huggingface.co/v1/chat/completions", key: HF_TOKEN.value(), models: [HF_VISION_MODEL.value()] }),
   };
 
   async function vision({ b64, mime, mode, instruction, lang, width, height, meta }) {
@@ -281,13 +229,13 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     const usage = { calls: 0, input: 0, output: 0, by: "" };
     if (!text) {
       const day = new Date().toISOString().slice(0, 10);
-      const order = VISION_ORDER.value().split(",").map((x) => x.trim().toLowerCase()).filter((x) => VISION_CALLS[x] && keys[x]);
+      const order = ["openrouter"].filter((x) => VISION_CALLS[x] && keys[x]);
       // a safety cap on the paid model: past it, only the free backups are used
       let paidOk = true;
       try { const u = await db.collection("homeUsage").doc(`vision_${day}`).get(); if (u.exists && (u.data().calls || 0) >= (Number(VISION_DAILY_MAX.value()) || 3000)) paidOk = false; } catch (e) { /* ignore */ }
       const now = Date.now();
       // providers that are cooling down go last, so something is still tried if everything is cooling down
-      const usable = order.filter((x) => paidOk || x !== "openrouter");
+      const usable = paidOk ? order : [];
       const sorted = [...usable.filter((x) => !(cooldown[x] > now)), ...usable.filter((x) => cooldown[x] > now)];
       const maxTokens = mode === "screen" ? 650 : mode === "ocr" || mode === "translate" ? 1400 : 1000;
       for (const name of sorted) {
@@ -300,9 +248,9 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
           logger.error("vision provider failed", name, e.message);
           // out of free quota, bad key or no credit: skip this provider for a while
           if (e.skipCooldown) { /* just busy: try it again next time */ }
-          else if (st === 429) cooldown[name] = Date.now() + 5 * 60 * 1000;
-          else if (st === 402 || st === 401 || st === 403) cooldown[name] = Date.now() + 60 * 60 * 1000;
-          else if (st >= 500 || !st) cooldown[name] = Date.now() + 60 * 1000;
+          else if (st === 429) cooldown[name] = Date.now() + 20 * 1000;
+          else if (st === 402 || st === 401 || st === 403) cooldown[name] = Date.now() + 60 * 1000; // out of credit or a bad key: try again in a minute (after a top-up it works again)
+          else if (st >= 500 || !st) cooldown[name] = Date.now() + 10 * 1000;
         }
       }
       if (!text) { const e = new Error("The image reader is overloaded right now. Please try again in a little while."); e.code = "vision_failed"; e.detail = fails.join(" | ") || "No provider answered."; logger.error("all image models failed", e.detail); throw e; }
@@ -1170,7 +1118,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
               let watches = []; try { watches = await watchesFor(ref.id); } catch (e) { /* optional */ }
               let checks = []; try { checks = await checksFor(ref.id); } catch (e) { /* optional */ }
               if (wasAway) { try { const rq = await db.collection("homeRoutines").where("deviceId", "==", ref.id).get(); for (const rd of rq.docs) if (rd.data().trigger && rd.data().trigger.kind === "online") await fireTrigger(rd.id, rd.data(), `The computer "${snap.data().name}" just came back online after ${Math.round(gap / 60000)} minutes away.`); } catch (e) { logger.warn("online trigger failed", e.message); } }
-              if (body.noJob) return res.status(200).json({ job: null, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "fallback", localVisionModel: snap.data().localVisionModel || "", checks } }); // a heartbeat while a long job is running
+              if (body.noJob) return res.status(200).json({ job: null, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "off", localVisionModel: snap.data().localVisionModel || "", checks } }); // a heartbeat while a long job is running
               const q = await db.collection("homeJobs").where("deviceId", "==", ref.id).where("status", "==", "pending").limit(10).get();
               const docs = q.docs.sort((a, b) => (a.data().createdAt || 0) - (b.data().createdAt || 0));
               for (const d of docs) {
@@ -1182,9 +1130,9 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
                   tx.update(d.ref, { status: "running", startedAt: Date.now(), ...hide });
                   return before;
                 });
-                if (claimed) return res.status(200).json({ job: { id: d.id, type: claimed.type, args: claimed.args }, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "fallback", localVisionModel: snap.data().localVisionModel || "", checks } });
+                if (claimed) return res.status(200).json({ job: { id: d.id, type: claimed.type, args: claimed.args }, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "off", localVisionModel: snap.data().localVisionModel || "", checks } });
               }
-              return res.status(200).json({ job: null, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "fallback", localVisionModel: snap.data().localVisionModel || "", checks } });
+              return res.status(200).json({ job: null, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "off", localVisionModel: snap.data().localVisionModel || "", checks } });
             }
             if (action === "agent_frame") {
               const kind = LIVE_KINDS.includes(body.kind) ? body.kind : "";
@@ -1309,7 +1257,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
             const q = await db.collection("homeDevices").where("ownerUid", "==", uid).get();
             const now = Date.now();
             return res.status(200).json({
-              devices: q.docs.map((d) => { const x = d.data(); return { id: d.id, name: x.name, platform: x.platform || "", hostname: x.hostname || "", lastSeen: x.lastSeen || 0, agentVersion: x.agentVersion || "", localVision: x.localVision || "fallback", localVisionModel: x.localVisionModel || "", caps: x.caps || {}, folders: x.folders || [], locked: !!x.locked && now - (x.lastSeen || 0) < ONLINE_MS, online: now - (x.lastSeen || 0) < ONLINE_MS }; }),
+              devices: q.docs.map((d) => { const x = d.data(); return { id: d.id, name: x.name, platform: x.platform || "", hostname: x.hostname || "", lastSeen: x.lastSeen || 0, agentVersion: x.agentVersion || "", localVision: x.localVision || "off", localVisionModel: x.localVisionModel || "", caps: x.caps || {}, folders: x.folders || [], locked: !!x.locked && now - (x.lastSeen || 0) < ONLINE_MS, online: now - (x.lastSeen || 0) < ONLINE_MS }; }),
             });
           }
           if (action === "device_delete") {
