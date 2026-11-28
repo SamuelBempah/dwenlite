@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.16.0';
+export const VERSION = '2.17.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1581,7 +1581,7 @@ export function createAgent(opts) {
   let lastShot = null; // sizes of the last screenshot, to turn screenshot pixels into real screen coordinates
 
   async function api(action, body) {
-    const r = await fetch(opts.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, deviceId: opts.device, token: opts.token, ...body }), signal: AbortSignal.timeout(action === 'agent_result' ? 60000 : 20000) }); // a stalled connection (wifi change, waking from sleep) must not freeze the helper
+    const r = await fetch(opts.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, deviceId: opts.device, token: opts.token, ...body }), signal: AbortSignal.timeout(action === 'agent_see' ? 200000 : action === 'agent_result' ? 60000 : 20000) }); // a stalled connection (wifi change, waking from sleep) must not freeze the helper
     const j = await r.json().catch(() => ({}));
     if (r.status === 401) { const e = new Error('This device was removed or its token is wrong.'); e.fatal = true; throw e; }
     if (!r.ok) { const e = new Error(j.error || `HTTP ${r.status}`); e.status = r.status; throw e; }

@@ -182,6 +182,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
   const OWN_VISION_URL = defineString("OWN_VISION_URL", { default: "none" }); // the address of the vision gateway, like https://my-pc.tailnet.ts.net
   const OWN_VISION_KEY = defineString("OWN_VISION_KEY", { default: "none" }); // the gateway's secret
   const OWN_VISION_MODEL = defineString("OWN_VISION_MODEL", { default: "qwen2.5vl:3b" });
+  const OWN_VISION_TIMEOUT = defineString("OWN_VISION_TIMEOUT", { default: "150" }); // seconds to wait for our own model before the backup takes over (a laptop without a graphics card needs a minute or two)
   const VISION_ORDER = defineString("VISION_ORDER", { default: "own,groq" }); // our own Qwen first (on the vision laptop), then Groq as the backup. Other names that work: openrouter (paid Qwen), gemini, huggingface
 
   const real = (v) => { const t = String(v == null ? "" : v).trim(); return t && t.toLowerCase() !== "none" ? t : ""; }; // "none" means not set (it stops the deploy from asking)
@@ -252,7 +253,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     if (!ownHealth.ok) { const e = new Error("our own image model is not reachable right now"); e.status = 503; throw e; }
     if (ownBusy >= 2) { const e = new Error("our own image model is busy"); e.status = 429; e.skipCooldown = true; throw e; }
     ownBusy++;
-    try { return await openAiStyle({ ...a, name: "own", url: `${base}/v1/chat/completions`, key: OWN_VISION_KEY.value(), models: [OWN_VISION_MODEL.value()], timeout: 75000, maxTokens: Math.min(a.maxTokens || 400, 400) }); }
+    try { return await openAiStyle({ ...a, name: "own", url: `${base}/v1/chat/completions`, key: OWN_VISION_KEY.value(), models: [OWN_VISION_MODEL.value()], timeout: (Number(OWN_VISION_TIMEOUT.value()) || 150) * 1000, maxTokens: Math.min(a.maxTokens || 300, 300) }); }
     finally { ownBusy--; }
   }
   const VISION_CALLS = {
@@ -406,7 +407,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     if (!jobArgs) return "Those arguments were not valid.";
     const jref = db.collection("homeJobs").doc();
     await jref.set({ ownerUid: uid, deviceId: dev.id, type, args: jobArgs, summary: "Saved routine", status: "pending", createdAt: Date.now() });
-    const limit = Math.min(deadline, Date.now() + (type === "shell" || type === "run_tests" ? 330000 : 150000));
+    const limit = Math.min(deadline, Date.now() + (type === "shell" || type === "run_tests" ? 330000 : type === "screenshot" || type === "browser" ? 240000 : 150000)); // reading a picture can take a while on our own model
     while (Date.now() < limit) {
       await new Promise((r) => setTimeout(r, JOB_POLL_MS));
       if (shouldStop && (await shouldStop())) { await jref.update({ status: "cancelled", finishedAt: Date.now() }).catch(() => {}); return "Stopped by the owner."; }

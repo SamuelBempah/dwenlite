@@ -9,8 +9,8 @@
 //   PORT           default 8787 (listens on this computer only; a tunnel makes it reachable)
 //   OLLAMA         default http://127.0.0.1:11434
 //   MAX_WAITING    how many pictures may wait for their turn before new ones are turned away (default 3)
-//   IMAGE_WIDTH    pictures are shrunk to this width before the model sees them (default 768). Fewer pixels = much faster.
-//   MAX_TOKENS     the longest answer (default 400). On a computer without a graphics card, writing the answer is the slowest part.
+//   IMAGE_WIDTH    pictures are shrunk to this width before the model sees them (default 640). Fewer pixels = much faster.
+//   MAX_TOKENS     the longest answer (default 300). On a computer without a graphics card, writing the answer is the slowest part.
 //   KEEP_ALIVE     how long the model stays in memory after a picture (default 24h, so there is no loading wait)
 //   THREADS        processor threads for the model (default: let Ollama choose)
 import http from 'node:http';
@@ -72,7 +72,7 @@ export async function shrinkImage(b64, maxW) { // returns the new picture, or th
 export async function readText(b64) { // Windows' own text reader (instant); empty elsewhere
   if (!IS_WIN) return '';
   const f = path.join(os.tmpdir(), `dwgw-${crypto.randomBytes(5).toString('hex')}.img`);
-  try { fs.writeFileSync(f, Buffer.from(b64, 'base64')); return (await ps(psFile('ocr', PS_OCR), ['-Path', f])).replace(/\r/g, '').trim().slice(0, 2500); } catch { return ''; } finally { try { fs.unlinkSync(f); } catch { /* none */ } }
+  try { fs.writeFileSync(f, Buffer.from(b64, 'base64')); return (await ps(psFile('ocr', PS_OCR), ['-Path', f])).replace(/\r/g, '').trim().slice(0, 700); } catch { return ''; } finally { try { fs.unlinkSync(f); } catch { /* none */ } }
 }
 
 // OpenAI-style request in, Ollama's own request out (it lets us set the speed options), with the picture prepared for a small computer
@@ -143,7 +143,7 @@ if (isMain) {
   const cfg = {
     key: process.env.GATEWAY_KEY || '', model: process.env.MODEL || 'qwen2.5vl:3b', port: Number(process.env.PORT) || 8787,
     ollama: (process.env.OLLAMA || 'http://127.0.0.1:11434').replace(/\/$/, ''), maxWaiting: Number(process.env.MAX_WAITING) || 3,
-    imageWidth: Number(process.env.IMAGE_WIDTH) || 768, maxTokens: Number(process.env.MAX_TOKENS) || 400, keepAlive: process.env.KEEP_ALIVE || '24h', threads: Number(process.env.THREADS) || 0,
+    imageWidth: Number(process.env.IMAGE_WIDTH) || 640, maxTokens: Number(process.env.MAX_TOKENS) || 300, keepAlive: process.env.KEEP_ALIVE || '24h', threads: Number(process.env.THREADS) || 0,
   };
   if (cfg.key.length < 16) { console.error('Set GATEWAY_KEY to a secret of at least 16 characters.'); process.exit(1); }
   const server = createServer(cfg, { shrink: shrinkImage, ocr: readText });
