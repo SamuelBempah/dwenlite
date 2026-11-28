@@ -752,9 +752,6 @@ export default function DwenliteHome() {
                 {m.thumbs && m.thumbs.length > 0 && <div className="mb-2 flex flex-wrap gap-2">{m.thumbs.map((u) => <img key={u} src={u} alt="" className="h-20 rounded-lg object-cover" />)}</div>}
                 {m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}
               </div>
-              {m.analysis && m.analysis.length > 0 && (
-                <details className="mt-1 text-xs text-slate-500"><summary className="cursor-pointer">What the image model read</summary><pre className="mt-1 whitespace-pre-wrap rounded-lg bg-black/30 p-2 text-slate-400">{m.analysis.join('\n---\n')}</pre></details>
-              )}
             </Appear>
           );
           if (m.type === 'ai') return (
