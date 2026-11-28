@@ -151,8 +151,16 @@ export default function DwenliteHome() {
   devicesRef.current = devices;
   modeRef.current = mode;
 
-  const sendChecked = useRef(false); const [tasks, setTasks] = useState([]); const [target, setTarget] = useState(null); const sideRuns = useRef(new Set()); const convoUserId = useRef(null); const sayWait = useRef([]);
+  const sendChecked = useRef(false); const [free, setFree] = useState({ on: false, busy: false }); const [tasks, setTasks] = useState([]); const [target, setTarget] = useState(null); const sideRuns = useRef(new Set()); const convoUserId = useRef(null); const sayWait = useRef([]);
   useEffect(() => { try { const d = sessionStorage.getItem('dw_draft'); if (d) { sessionStorage.removeItem('dw_draft'); setInput(d); } } catch { /* nothing to restore */ } }, []);
+  // Free time: show at the top when it is switched on, and more strongly while it is having its turn
+  useEffect(() => {
+    if (gate !== 'ok') return undefined;
+    let stop = false;
+    const look = () => homeCall('autonomy_get').then((a) => { if (!stop) setFree({ on: !!a.on, busy: !!a.busy }); }).catch(() => {});
+    look(); const t = setInterval(look, 15000);
+    return () => { stop = true; clearInterval(t); };
+  }, [gate, panel]);
   const add = (item) => setItems((p) => [...p, item]);
   useEffect(() => { itemsRef.current = items; }, [items]);
   const patch = useCallback((id, p) => setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...p } : i))), []);
@@ -803,6 +811,12 @@ export default function DwenliteHome() {
       )}
       </AnimatePresence>
 
+      {free.on && (
+        <button type="button" onClick={() => setPanel('freetime')} className={`flex w-full items-center justify-center gap-2 border-b px-3 py-1.5 text-xs ${free.busy ? 'border-violet-400/40 bg-violet-600/25 text-violet-100' : 'border-white/10 bg-slate-900/70 text-slate-300'}`}>
+          <span className={`h-2 w-2 rounded-full ${free.busy ? 'animate-pulse bg-violet-300' : 'bg-emerald-400'}`} />
+          {free.busy ? 'Free time is active: Dwenlite is doing its own thing right now' : 'Free time is on: it starts when you are away'}
+        </button>
+      )}
       {/* conversation */}
       <div ref={listRef} className="flex-1 space-y-3 overflow-y-auto px-3 py-4 md:px-6">
         {items.length === 0 && (
@@ -924,7 +938,7 @@ export default function DwenliteHome() {
       {panel === 'today' && <TodayPanel key="today" project={project} onPickProject={(p) => { setProject(p); try { localStorage.setItem('dwenliteProject', JSON.stringify(p)); } catch { /* optional */ } }} onClose={() => setPanel(null)} />}
       {panel === 'chats' && <ChatsPanel key="chats" currentId={chatId} onOpen={openChat} onClose={() => setPanel(null)} />}
       {panel === 'routines' && <RoutinesPanel key="routines" devices={devices} draft={routineDraft} onClose={() => setPanel(null)} onRunHere={(p) => { setPanel(null); send(p); }} />}
-      {panel === 'freetime' && <FreeTimePanel key="freetime" devices={devices} onClose={() => setPanel(null)} onTalk={(t) => { setPanel(null); setInput(`You said: "${t.slice(0, 200)}" Tell me more.`); }} />}
+      {panel === 'freetime' && <FreeTimePanel key="freetime" devices={devices} onFree={(p) => setFree((x) => ({ ...x, ...p }))} onClose={() => setPanel(null)} onTalk={(t) => { setPanel(null); setInput(`You said: "${t.slice(0, 200)}" Tell me more.`); }} />}
       {panel === 'activity' && <ActivityPanel key="activity" devices={devices} onClose={() => setPanel(null)} />}
       {panel === 'devices' && <DevicePanel key="devices" devices={devices} reload={loadDevices} onClose={() => setPanel(null)} />}
 

@@ -1788,7 +1788,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             const byDay = (r) => r.docs.map((d) => d.data()).sort((a, b) => String(b.day).localeCompare(String(a.day))).slice(0, 14);
             return res.status(200).json({ days: byDay(q), vision: byDay(vq) });
           }
-          if (action === "autonomy_get") { const st = await getSettings(uid); const { lastRun, day, count, pushDay, pushCount, ...a } = normAutonomy(st.autonomy); return res.status(200).json({ ...a, lastRun }); }
+          if (action === "autonomy_get") { const st = await getSettings(uid); const { lastRun, day, count, pushDay, pushCount, busyUntil, ...a } = normAutonomy(st.autonomy); return res.status(200).json({ ...a, lastRun, busy: Date.now() < busyUntil }); }
           if (action === "autonomy_set") { const cur = normAutonomy((await getSettings(uid)).autonomy); const n = normAutonomy({ ...cur, ...(body.settings || {}) }); await settingsRef(uid).set({ autonomy: { ...n, lastRun: n.on && !cur.on ? Date.now() : cur.lastRun, day: cur.day, count: cur.count, pushDay: cur.pushDay, pushCount: cur.pushCount } }, { merge: true }); return res.status(200).json({ ok: true }); }
           if (action === "autonomy_run") { const out = await freeTime(uid, { force: true, deadlineMs: 200000 }); return res.status(200).json(out); }
           if (action === "journal_list") { const q = await db.collection("homeJournal").where("ownerUid", "==", uid).get(); return res.status(200).json({ entries: q.docs.map((d) => ({ id: d.id, ...d.data(), ownerUid: undefined })).sort((x, y) => y.at - x.at).slice(0, 60) }); }

@@ -18,16 +18,16 @@ function Switch({ on, onClick, label, hint, disabled }) {
 }
 
 // Free time: the assistant lives its own day between conversations. Off until the owner switches it on.
-export default function FreeTimePanel({ devices, onClose, onTalk }) {
+export default function FreeTimePanel({ devices, onClose, onTalk, onFree }) {
   const [stale, setStale] = useState(false); const [a, setA] = useState(null); const [entries, setEntries] = useState(null); const [running, setRunning] = useState(false);
   const load = () => homeCall('journal_list').then((r) => setEntries(r.entries || [])).catch(() => setEntries([]));
   useEffect(() => { homeCall('autonomy_get').then(setA).catch((e) => { if (/unknown action/i.test(e.message || '')) setStale(true); else toast.error(e.message); }); load(); }, []);
-  const save = async (patch) => { const next = { ...a, ...patch }; setA(next); try { await homeCall('autonomy_set', { settings: patch }); } catch (e) { toast.error(e.message); } };
+  const save = async (patch) => { const next = { ...a, ...patch }; setA(next); if ('on' in patch && onFree) onFree({ on: patch.on, ...(patch.on ? {} : { busy: false }) }); try { await homeCall('autonomy_set', { settings: patch }); } catch (e) { toast.error(e.message); } };
   const runNow = async () => {
-    setRunning(true);
+    setRunning(true); onFree && onFree({ on: true, busy: true });
     try { const r = await homeCall('autonomy_run'); if (!r.ran) toast(r.why === 'allowance' ? 'The daily allowance for background work is used up.' : 'It could not start right now.'); else if (!r.ok) toast.error('It could not finish its free time. Try again.'); await load(); }
     catch (e) { toast.error(e.message); }
-    setRunning(false);
+    setRunning(false); onFree && onFree({ busy: false });
   };
   const clear = async () => { try { await homeCall('journal_clear'); setEntries([]); } catch (e) { toast.error(e.message); } };
   const computers = (devices || []).filter((d) => d.caps && d.caps.shell);
