@@ -1,0 +1,83 @@
+import { useEffect, useState } from 'react';
+import { X, Sparkles } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { Sheet, Spinner } from './motion';
+import { homeCall } from '../../lib/homeClient';
+
+const EVERY = [[60, 'Every hour'], [120, 'Every 2 hours'], [180, 'Every 3 hours'], [360, 'Every 6 hours'], [720, 'Twice a day']];
+const KIND = { day: 'Its day', talk: 'Wants to talk', wish: 'A wish', note: 'A note' };
+const when = (t) => new Date(t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+
+function Switch({ on, onClick, label, hint, disabled }) {
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} className="flex w-full items-center justify-between gap-3 text-left disabled:opacity-50">
+      <span><b>{label}</b>{hint && <span className="block text-xs text-slate-400">{hint}</span>}</span>
+      <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? 'bg-emerald-500' : 'bg-slate-600'}`}><span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${on ? 'left-[18px]' : 'left-0.5'}`} /></span>
+    </button>
+  );
+}
+
+// Free time: the assistant lives its own day between conversations. Off until the owner switches it on.
+export default function FreeTimePanel({ devices, onClose, onTalk }) {
+  const [a, setA] = useState(null); const [entries, setEntries] = useState(null); const [running, setRunning] = useState(false);
+  const load = () => homeCall('journal_list').then((r) => setEntries(r.entries || [])).catch(() => setEntries([]));
+  useEffect(() => { homeCall('autonomy_get').then(setA).catch((e) => toast.error(e.message)); load(); }, []);
+  const save = async (patch) => { const next = { ...a, ...patch }; setA(next); try { await homeCall('autonomy_set', { settings: patch }); } catch (e) { toast.error(e.message); } };
+  const runNow = async () => {
+    setRunning(true);
+    try { const r = await homeCall('autonomy_run'); if (!r.ran) toast(r.why === 'allowance' ? 'The daily allowance for background work is used up.' : 'It could not start right now.'); else if (!r.ok) toast.error('It could not finish its free time. Try again.'); await load(); }
+    catch (e) { toast.error(e.message); }
+    setRunning(false);
+  };
+  const clear = async () => { try { await homeCall('journal_clear'); setEntries([]); } catch (e) { toast.error(e.message); } };
+  const computers = (devices || []).filter((d) => d.caps && d.caps.shell);
+  return (
+    <Sheet onClose={onClose} className="max-h-[88dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-white/10 bg-[#121217] p-5 text-white shadow-2xl sm:rounded-3xl">
+      <div>
+        <div className="mb-1 flex items-center justify-between"><h2 className="flex items-center gap-2 text-lg font-bold"><Sparkles size={18} className="text-violet-300" /> Free time</h2><button onClick={onClose} aria-label="Close"><X size={22} className="text-slate-400" /></button></div>
+        <p className="mb-3 text-sm text-slate-400">When this is on, Dwenlite spends time on its own while you are away: it looks things up, explores what interests it, keeps a journal, and may ask to talk. It never signs in, posts, messages anyone, spends money or deletes anything.</p>
+        {!a && <p className="animate-pulse text-sm text-slate-400">Loading...</p>}
+        {a && (
+          <div className="space-y-3 rounded-2xl border border-white/10 bg-slate-900/60 p-3 text-sm">
+            <Switch on={a.on} onClick={() => save({ on: !a.on })} label="Let it have free time" hint="Off until you turn it on." />
+            {a.on && (
+              <>
+                <label className="block text-xs text-slate-400">How often
+                  <select value={a.every} onChange={(e) => save({ every: Number(e.target.value) })} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white">{EVERY.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+                </label>
+                <div className="flex gap-2 text-xs text-slate-400">
+                  <label className="flex-1">Quiet from<input type="time" value={a.quietFrom} onChange={(e) => save({ quietFrom: e.target.value })} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" /></label>
+                  <label className="flex-1">until<input type="time" value={a.quietTo} onChange={(e) => save({ quietTo: e.target.value })} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" /></label>
+                </div>
+                <label className="block text-xs text-slate-400">Things you think it might enjoy (optional)
+                  <textarea defaultValue={a.interests} onBlur={(e) => e.target.value !== a.interests && save({ interests: e.target.value })} rows={2} placeholder="space, football, new music..." className="mt-1 w-full resize-none rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" />
+                </label>
+                {computers.length > 0 && (
+                  <>
+                    <label className="block text-xs text-slate-400">Computer it may look around on
+                      <select value={a.deviceId || ''} onChange={(e) => save({ deviceId: e.target.value })} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"><option value="">Only the web (no computer)</option>{computers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
+                    </label>
+                    {a.deviceId && <Switch on={a.allowChanges} onClick={() => save({ allowChanges: !a.allowChanges })} label="Let it make changes there" hint="Only inside a folder called Dwenlite Free Time in Documents. Off means it only looks." />}
+                  </>
+                )}
+                <button onClick={runNow} disabled={running} className="flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold hover:bg-violet-500 disabled:opacity-60">{running ? <><Spinner size={14} /> It is having some free time...</> : 'Give it free time now'}</button>
+              </>
+            )}
+          </div>
+        )}
+        <div className="mt-4 flex items-center justify-between"><h3 className="text-sm font-semibold text-slate-200">Its journal</h3>{entries && entries.length > 0 && <button onClick={clear} className="text-xs text-slate-400 hover:text-red-300">Clear</button>}</div>
+        {!entries && <p className="mt-2 animate-pulse text-sm text-slate-400">Loading...</p>}
+        {entries && entries.length === 0 && <p className="py-4 text-center text-sm text-slate-500">Nothing yet. What it does in its free time shows up here.</p>}
+        <ul className="mt-2 space-y-2">
+          {(entries || []).map((e) => (
+            <li key={e.id} className={`rounded-xl border p-3 text-sm ${e.kind === 'talk' ? 'border-violet-500/40 bg-violet-500/10' : e.kind === 'wish' ? 'border-amber-500/30 bg-amber-500/5' : 'border-white/10 bg-slate-900/70'}`}>
+              <p className="mb-1 text-[11px] text-slate-400">{KIND[e.kind] || 'A note'} · {when(e.at)}</p>
+              <p className="whitespace-pre-wrap break-words text-slate-200">{e.text}</p>
+              {e.kind === 'talk' && onTalk && <button onClick={() => onTalk(e.text)} className="mt-2 rounded-lg bg-violet-600/80 px-2.5 py-1 text-xs hover:bg-violet-500">Talk about it</button>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Sheet>
+  );
+}

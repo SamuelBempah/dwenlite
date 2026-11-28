@@ -8,6 +8,7 @@ import ActionCard from '../components/home/ActionCard';
 import DevicePanel from '../components/home/DevicePanel';
 import PlanCard from '../components/home/PlanCard';
 import ActivityPanel from '../components/home/ActivityPanel';
+import FreeTimePanel from '../components/home/FreeTimePanel';
 import RoutinesPanel from '../components/home/RoutinesPanel';
 import ChatsPanel from '../components/home/ChatsPanel';
 import { sleep, keepWorking } from '../lib/homeTimer';
@@ -765,7 +766,7 @@ export default function DwenliteHome() {
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setMoreOpen(false)} />
                 <motion.div initial={{ opacity: 0, y: -6, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6, scale: 0.97 }} transition={{ duration: 0.14 }} className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden rounded-2xl border border-white/10 bg-[#17171f] p-1.5 shadow-2xl">
-                  {[[MessagesSquare, 'Earlier chats', () => setPanel('chats')], [CalendarCheck, 'Today', () => setPanel('today')], [Repeat, 'Routines', () => { setRoutineDraft(null); setPanel('routines'); }], [History, 'Activity', () => setPanel('activity')], [Brain, 'What it remembers', () => setPanel('memory')], [SlidersHorizontal, 'Settings', () => setPanel('settings')], [RotateCcw, 'New chat', newChat]].map(([Ic, label, fn]) => (
+                  {[[MessagesSquare, 'Earlier chats', () => setPanel('chats')], [CalendarCheck, 'Today', () => setPanel('today')], [Repeat, 'Routines', () => { setRoutineDraft(null); setPanel('routines'); }], [History, 'Activity', () => setPanel('activity')], [Sparkles, 'Free time', () => setPanel('freetime')], [Brain, 'What it remembers', () => setPanel('memory')], [SlidersHorizontal, 'Settings', () => setPanel('settings')], [RotateCcw, 'New chat', newChat]].map(([Ic, label, fn]) => (
                     <button key={label} onClick={() => { setMoreOpen(false); fn(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-slate-200 hover:bg-white/10"><Ic size={17} className="text-violet-300" /> {label}</button>
                   ))}
                 </motion.div>
@@ -923,6 +924,7 @@ export default function DwenliteHome() {
       {panel === 'today' && <TodayPanel key="today" project={project} onPickProject={(p) => { setProject(p); try { localStorage.setItem('dwenliteProject', JSON.stringify(p)); } catch { /* optional */ } }} onClose={() => setPanel(null)} />}
       {panel === 'chats' && <ChatsPanel key="chats" currentId={chatId} onOpen={openChat} onClose={() => setPanel(null)} />}
       {panel === 'routines' && <RoutinesPanel key="routines" devices={devices} draft={routineDraft} onClose={() => setPanel(null)} onRunHere={(p) => { setPanel(null); send(p); }} />}
+      {panel === 'freetime' && <FreeTimePanel key="freetime" devices={devices} onClose={() => setPanel(null)} onTalk={(t) => { setPanel(null); setInput(`You said: "${t.slice(0, 200)}" Tell me more.`); }} />}
       {panel === 'activity' && <ActivityPanel key="activity" devices={devices} onClose={() => setPanel(null)} />}
       {panel === 'devices' && <DevicePanel key="devices" devices={devices} reload={loadDevices} onClose={() => setPanel(null)} />}
 
@@ -964,6 +966,10 @@ export default function DwenliteHome() {
               <button onClick={togglePush} disabled={pushOn === 'unsupported' || pushOn === 'blocked'} className="flex w-full items-center justify-between gap-3 text-left disabled:opacity-50">
                 <span className="flex items-center gap-2"><Bell size={16} className="text-violet-300" /><span><b>Notifications</b><span className="block text-xs text-slate-400">{pushOn === 'unsupported' ? 'Not available in this browser. On iPhone, install the app first.' : pushOn === 'blocked' ? 'Blocked. Allow notifications for this site in your settings.' : 'Get a ping when a task finishes, needs your OK, or a routine runs.'}</span></span></span>
                 <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${pushOn === 'on' ? 'bg-emerald-500' : 'bg-slate-600'}`}><motion.span className="absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white" animate={{ x: pushOn === 'on' ? 16 : 0 }} transition={spring} /></span>
+              </button>
+              <button onClick={() => setPanel('freetime')} className="flex w-full items-center justify-between gap-3 text-left">
+                <span className="flex items-center gap-2"><Sparkles size={16} className="text-violet-300" /><span><b>Free time</b><span className="block text-xs text-slate-400">Let it do things on its own while you are away. Off by default.</span></span></span>
+                <span className="text-xs text-slate-400">Open</span>
               </button>
               <button onClick={toggleSpeak} className="flex w-full items-center justify-between gap-3 text-left">
                 <span className="flex items-center gap-2">{speakOn ? <Volume2 size={16} className="text-violet-300" /> : <VolumeX size={16} className="text-slate-500" />}<span><b>Speak the answers</b><span className="block text-xs text-slate-400">Reads each finished answer aloud. Use the microphone button to talk back.</span></span></span>

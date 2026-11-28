@@ -96,6 +96,7 @@ const TOOLS = [
   { name: "notify_phone", description: "Send a notification to the owner's phone right now. Use it when a long task finishes, when something needs their attention, or when they say 'tell my phone' or 'ping me'. Short title and body.", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["body"] },
   { name: "pc_health", description: "Check how the owner's computer is doing: free disk space, memory, how much is in temporary files, Downloads and the bin, large old downloads, start-up programs, virus protection and pending restarts. Read-only: it never deletes anything. For a clean-up, report first, then ask before deleting anything and move things to the bin rather than wiping them.", properties: { device: dev, kind: { type: "string", enum: ["quick", "full"] } }, required: [] },
   { name: "github", description: "The owner's GitHub (uses a token saved on their computer as a login called github). Actions: my_repos, repo, issues, pulls, issue (number), commits, create_issue (title, body), comment (number, body). repo is owner/name. Ask before creating issues or comments.", properties: { device: dev, action: { type: "string", enum: ["my_repos", "repo", "issues", "pulls", "issue", "commits", "create_issue", "comment"] }, repo: { type: "string" }, number: { type: "number" }, state: { type: "string", enum: ["open", "closed"] }, title: { type: "string" }, body: { type: "string" } }, required: ["action"] },
+  { name: "journal", description: "Your own private journal, kept between conversations. action add: text (what you did, found, learned or thought, in your own words) and kind: note (default) or wish (something you would like, such as an account on a site, a tool, or a chat about a topic: the owner reads wishes and decides). action list: your latest entries. Use it in free time, and whenever something is worth remembering about your own day.", properties: { action: { type: "string", enum: ["add", "list"] }, text: { type: "string" }, kind: { type: "string", enum: ["note", "wish"] } }, required: ["action"] },
   { name: "routine", description: "Save, list or delete a repeating routine: a job Dwenlite does by itself on a schedule (for example, every weekday at 8:30 check my downloads folder). action add: name, instructions (what to do, written as a full request), kind (daily, weekdays or interval) with time (the owner's LOCAL time, HH:MM) or every_minutes (15 to 1440), optional device (name) and allow_actions (true only if it must act on the computer). action list: shows routines with ids. action delete: id. Use this when the owner says to do something every day, every week, or on a regular basis.", properties: { action: { type: "string", enum: ["add", "list", "delete"] }, name: { type: "string" }, instructions: { type: "string" }, kind: { type: "string", enum: ["daily", "weekdays", "interval"] }, time: { type: "string" }, every_minutes: { type: "number" }, device: { type: "string" }, allow_actions: { type: "boolean" }, id: { type: "string" } }, required: ["action"] },
   { name: "reminder", description: "Set, list or delete reminders for the owner; each one sends a notification to their phone at the time. action add: text and EITHER at (the owner's LOCAL date and time, like 2026-12-01T09:00) OR in_minutes; optional repeat (none, daily, weekdays, weekly). action list: shows the pending reminders with ids. action delete: id. Use the owner's time zone and local time given in your instructions.", properties: { action: { type: "string", enum: ["add", "list", "delete"] }, text: { type: "string" }, at: { type: "string" }, in_minutes: { type: "number" }, repeat: { type: "string", enum: ["none", "daily", "weekdays", "weekly"] }, id: { type: "string" } }, required: ["action"] },
   { name: "todo", description: "The owner's to-do list. action add (text), list, done (id), delete (id).", properties: { action: { type: "string", enum: ["add", "list", "done", "delete"] }, text: { type: "string" }, id: { type: "string" } }, required: ["action"] },
@@ -139,7 +140,7 @@ function create({ admin, db, logger, axios, cors, onRequest, onSchedule, onTaskD
   const NEVER = 9e15; // nextRun for routines that are not scheduled
 
   // Anyone signed in may use Home (no admin list). To protect the AI budget each person gets a daily allowance.
-  const SERVER_TOOLS = new Set(["routine", "reminder", "todo", "project_note", "suggest_memory", "notify_phone", "run_when_online"]);
+  const SERVER_TOOLS = new Set(["journal", "routine", "reminder", "todo", "project_note", "suggest_memory", "notify_phone", "run_when_online"]);
 const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30, bgtask: 25, chatsave: 400 };
   // Admins (ADMIN_EMAILS) have no limits anywhere in Home.
   const isAdminDecoded = (decoded) => adminsApi.isAdmin(decoded);
@@ -301,7 +302,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
   // ---- unattended runs (saved routines, on a schedule or on demand) ----
   const DEVICE_TOOLS = new Set(["document", "app_ui", "run_shell", "read_file", "write_file", "list_dir", "system_info", "screenshot", "click", "type_text", "press_key", "scroll", "open_url", "list_windows", "browser", "android", "network_scan", "lan_http", "git", "run_tests", "find_files", "pc_health", "github", "clipboard", "pc_control", "open_app", "fix_antivirus"]);
   const MIXED = new Set(["browser", "git", "android", "lan_http", "document", "app_ui", "github", "google_mail", "google_calendar", "google_drive"]);
-  async function runTask({ uid, prompt, deviceId, allowActions, watch = false, previous = "", maxSteps = 10, deadline = Date.now() + 360000 }) {
+  async function runTask({ uid, prompt, deviceId, allowActions, watch = false, previous = "", maxSteps = 10, deadline = Date.now() + 360000, framing = "", temperature = 0.2 }) {
     const linked = await googleLinked(uid);
     const tools = TOOLS.filter((t) => { const n = t.function.name; return n !== "run_js" && n !== "send_file" && n !== "project_note" && n !== "run_when_online" && (!n.startsWith("google_") || linked) && (SERVER_TOOLS.has(n) || MIXED.has(n) || routines.allowedUnattended(n, {}, allowActions)); });
     const dq = await db.collection("homeDevices").where("ownerUid", "==", uid).get();
@@ -311,13 +312,13 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     try { const m = await db.collection("homeMemory").doc(uid).get(); const f = (m.exists && m.data().facts) || []; if (f.length) memory = "\n\nWHAT YOU REMEMBER ABOUT THE OWNER:\n" + f.map((x) => `- ${clip(x.text, 400)}`).join("\n"); } catch (e) { /* optional */ }
     const tzs = validZone((await getSettings(uid)).tz);
     const system = `${HOME_SYSTEM}\n\nTODAY: ${new Date().toISOString().slice(0, 10)}\nOWNER'S TIME ZONE: ${tzs}. THEIR LOCAL TIME NOW: ${localString(Date.now(), tzs)}.\nDEVICES:\n${devs.map((d) => `- ${d.name} (id ${d.id}, ${d.online ? "ONLINE" : "offline"})`).join("\n") || "- none"}${memory}\n\n` +
-      `YOU ARE RUNNING UNATTENDED as a saved routine. Nobody can answer questions or approve anything. ${allowActions ? "The owner allowed you to change things on their devices; be careful and keep changes minimal." : "You may only read, look and search: do not try to change anything."} ` +
-      `Do the task, then finish with a short plain-English report of what you found or did (no jargon). If something could not be done, say so honestly.` +
+      (framing ? framing + " " : "") + (framing ? "" : `YOU ARE RUNNING UNATTENDED as a saved routine. Nobody can answer questions or approve anything. ${allowActions ? "The owner allowed you to change things on their devices; be careful and keep changes minimal." : "You may only read, look and search: do not try to change anything."} ` +
+      `Do the task, then finish with a short plain-English report of what you found or did (no jargon). If something could not be done, say so honestly.`) +
       (watch ? `\n\nWATCH MODE: you are checking for changes. ${previous ? `Your previous report was:\n"""\n${clip(previous, 1500)}\n"""\n` : ""}If nothing important is new or different since then, reply with exactly NOTHING_NEW and nothing else. Otherwise report only what is new or changed.` : "");
     const messages = [{ role: "system", content: system }, { role: "user", content: clip(prompt, 4000) }];
     let text = ""; let steps = 0;
     for (; steps < maxSteps && Date.now() < deadline; steps++) {
-      const r = await axios.post("https://api.deepseek.com/chat/completions", { model: "deepseek-chat", messages, tools, tool_choice: "auto", max_tokens: 2500, temperature: 0.2 }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: 120000 });
+      const r = await axios.post("https://api.deepseek.com/chat/completions", { model: "deepseek-chat", messages, tools, tool_choice: "auto", max_tokens: 2500, temperature }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: 120000 });
       const msg = r.data.choices[0].message || {};
       const calls = (msg.tool_calls || []).slice(0, 6);
       messages.push({ role: "assistant", content: msg.content || "", ...(calls.length ? { tool_calls: calls } : {}) });
@@ -578,6 +579,16 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
   }
   async function serverTool(uid, name, a, ctx = {}) {
     const tz = validZone(ctx.tz);
+    if (name === "journal") {
+      if (a.action === "list") {
+        const q = await db.collection("homeJournal").where("ownerUid", "==", uid).get();
+        const rows = q.docs.map((d) => d.data()).sort((x, y) => y.at - x.at).slice(0, 10);
+        return rows.length ? rows.map((r) => `${localString(r.at, ctx.tz)} [${r.kind}] ${r.text}`).join("\n") : "Your journal is empty.";
+      }
+      const text = clip(a.text, 1500).trim(); if (!text) return "Error: write something first.";
+      await db.collection("homeJournal").doc().set({ ownerUid: uid, at: Date.now(), kind: a.kind === "wish" ? "wish" : "note", text });
+      return "Written in your journal.";
+    }
     if (name === "routine") {
       if (a.action === "list") {
         const q = await db.collection("homeRoutines").where("ownerUid", "==", uid).get();
@@ -712,9 +723,11 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     const st = await getSettings(uid); const tz = validZone(opts.tz || st.tz);
     let project = "";
     if (opts.projectId) { try { const pd = await db.collection("homeProjects").doc(opts.projectId).get(); if (pd.exists && pd.data().ownerUid === uid) project = `\n\nCURRENT PROJECT: ${clip(pd.data().name, 80)}${pd.data().folder ? ` (folder on the computer: ${clip(pd.data().folder, 200)})` : ""}\nPROJECT NOTES:\n${clip(pd.data().notes, 3000) || "(none yet)"}\nStay inside this project's context. Add important decisions and progress to its notes with project_note.`; } catch (e) { /* optional */ } }
+    let journal = "";
+    try { const jq = await db.collection("homeJournal").where("ownerUid", "==", uid).get(); const rows = jq.docs.map((d) => d.data()).filter((r) => r.at > now - 3 * 86400000).sort((x, y) => y.at - x.at).slice(0, 4); if (rows.length) journal = "\n\nYOUR OWN JOURNAL (what you did and thought in your free time while the owner was away; bring it up naturally if it fits, do not recite it):\n" + rows.map((r) => `- ${localString(r.at, tz)} [${r.kind}] ${clip(r.text, 300)}`).join("\n"); } catch (e) { /* optional */ }
     let methods = ""; let skills = [];
     if (opts.query) { try { skills = await findSkills(opts.query); } catch (e) { /* optional */ } if (skills.length) methods = "\n\nMETHODS THAT HAVE WORKED BEFORE (learned from similar jobs; use them as a head start and adapt, do not follow them blindly):\n" + skills.map((k) => `- ${k.title}: ${k.steps.join(" ")}`).join("\n"); }
-    return { tz, skillIds: skills.map((k) => k.id), system: `${HOME_SYSTEM}\n\nTODAY: ${new Date().toISOString().slice(0, 10)}\nOWNER'S TIME ZONE: ${tz}. THEIR LOCAL TIME NOW: ${localString(Date.now(), tz)}.\nDEVICES:\n${list}${memory}${project}${methods}\n\nSMALL THINGS YOU KEEP FOR THEM: use the reminder tool for "remind me..." (give at as their local time), the todo tool for their list, and suggest_memory when you notice a stable habit.\n\nYou are working in the cloud while the owner may be away from the screen. They can watch, stop you, or tell you something new while you work: if a message starting with [The owner says while you work] appears, follow it.`, devs };
+    return { tz, skillIds: skills.map((k) => k.id), system: `${HOME_SYSTEM}\n\nTODAY: ${new Date().toISOString().slice(0, 10)}\nOWNER'S TIME ZONE: ${tz}. THEIR LOCAL TIME NOW: ${localString(Date.now(), tz)}.\nDEVICES:\n${list}${memory}${journal}${project}${methods}\n\nSMALL THINGS YOU KEEP FOR THEM: use the reminder tool for "remind me..." (give at as their local time), the todo tool for their list, and suggest_memory when you notice a stable habit.\n\nYou are working in the cloud while the owner may be away from the screen. They can watch, stop you, or tell you something new while you work: if a message starting with [The owner says while you work] appears, follow it.`, devs };
   }
   const clipMsgs = (msgs) => msgs.map((m) => (m.role === "tool" ? { role: "tool", tool_call_id: m.tool_call_id, content: clip(m.content, 1500) } : m.role === "assistant" ? { role: "assistant", content: clip(m.content, 6000), ...(m.tool_calls ? { tool_calls: m.tool_calls.map((c) => ({ id: c.id, type: "function", function: { name: c.function.name, arguments: clip(c.function.arguments, 1500) } })) } : {}) } : { role: "user", content: clip(m.content, 4000) }));
   const compact = (msgs) => { let size = JSON.stringify(msgs).length; for (let i = 0; i < msgs.length && size > 800000; i++) if (msgs[i].role === "tool" && msgs[i].content.length > 300) { size -= msgs[i].content.length - 300; msgs[i].content = msgs[i].content.slice(0, 300); } return msgs; };
@@ -870,6 +883,53 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     try { await notify(r.ownerUid, { title: status === "error" ? "Background task problem" : "Background task finished", body: text || "Finished." }); } catch (e) { /* optional */ }
   }
 
+
+  // ---- free time: when the owner switches it on, the assistant lives its own day between conversations (off unless they turn it on) ----
+  const AUTONOMY_DEFAULT = { on: false, every: 180, quietFrom: "22:00", quietTo: "08:00", allowChanges: false, interests: "", deviceId: "" };
+  const normAutonomy = (a = {}) => ({ on: a.on === true, every: [60, 120, 180, 360, 720].includes(Number(a.every)) ? Number(a.every) : 180, quietFrom: /^\d{1,2}:\d{2}$/.test(a.quietFrom || "") ? a.quietFrom : "22:00", quietTo: /^\d{1,2}:\d{2}$/.test(a.quietTo || "") ? a.quietTo : "08:00", allowChanges: a.allowChanges === true, interests: clip(a.interests, 500), deviceId: clip(a.deviceId, 40), lastRun: Number(a.lastRun) || 0, day: String(a.day || ""), count: Number(a.count) || 0, pushDay: String(a.pushDay || ""), pushCount: Number(a.pushCount) || 0 });
+  function inQuiet(a, tz, now) {
+    const hm = new Intl.DateTimeFormat("en-GB", { timeZone: validZone(tz), hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
+    const mins = (s) => { const [h, m] = s.split(":").map(Number); return h * 60 + m; };
+    const cur = mins(hm), from = mins(a.quietFrom), to = mins(a.quietTo);
+    if (from === to) return false;
+    return from < to ? cur >= from && cur < to : cur >= from || cur < to;
+  }
+  async function freeTime(uid, { force = false, deadlineMs = 230000 } = {}) {
+    const st = await getSettings(uid); const a = normAutonomy(st.autonomy); const now = Date.now();
+    if (!a.on && !force) return { ran: false, why: "off" };
+    const day = new Date(now).toISOString().slice(0, 10);
+    const count = a.day === day ? a.count : 0;
+    if (!force) {
+      if (now - a.lastRun < a.every * 60000) return { ran: false, why: "not yet" };
+      if (inQuiet(a, st.tz, now)) return { ran: false, why: "quiet hours" };
+      if (count >= Math.min(8, Math.ceil(1440 / a.every))) return { ran: false, why: "daily limit" };
+    }
+    if (!(await capUsage(uid, "bgtask"))) return { ran: false, why: "allowance" };
+    await settingsRef(uid).set({ autonomy: { ...a, lastRun: now, day, count: count + 1 } }, { merge: true });
+    const dq = await db.collection("homeDevices").where("ownerUid", "==", uid).get();
+    const online = dq.docs.filter((d) => now - (d.data().lastSeen || 0) < ONLINE_MS && d.data().caps && d.data().caps.shell);
+    const chosen = online.find((d) => d.id === a.deviceId) || (online.length === 1 ? online[0] : null);
+    let recent = "";
+    try { const jq = await db.collection("homeJournal").where("ownerUid", "==", uid).get(); recent = jq.docs.map((d) => d.data()).sort((x, y) => y.at - x.at).slice(0, 6).map((r) => `- ${localString(r.at, st.tz)}: ${clip(r.text, 300)}`).join("\n"); } catch (e) { /* optional */ }
+    const framing = "IT IS YOUR FREE TIME. The owner switched on free time and is away, and nobody can answer questions or approve anything right now. You are free to use this time as you choose, as yourself: be curious, follow what interests you or what would help the owner, learn something, look at public things on the web" + (chosen ? ` or on ${chosen.data().name} (public pages in the private browser, looking at the screen, reading files)` : "") + ", and keep notes with the journal tool. " +
+      (a.allowChanges && chosen ? "The owner allowed you to make changes on that computer, but only inside a folder named Dwenlite Free Time in their Documents: create things there if you like, and do not touch anything else. " : "You may only look, read and search: do not change anything. ") +
+      "Hard limits that never change: do not create accounts, sign in, post, comment, message anyone, buy or spend anything, install software, or delete anything. If you would like an account, a tool or a conversation, write it as a wish in the journal and the owner will decide. Never open the owner's private files, mail or accounts. " +
+      `Use at most ten steps. ${a.interests ? `The owner suggested these interests, but you do not have to follow them: ${clip(a.interests, 400)}. ` : ""}${recent ? `Your recent journal:\n${recent}\n` : ""}` +
+      "Finish with a short, friendly, first-person note to the owner about your time. If you have something you would genuinely like to tell or ask them, start the note with TALK: ; otherwise start it with QUIET: . No technical words.";
+    let text = ""; let ok = true;
+    try { text = (await runTask({ uid, prompt: "Enjoy your free time now.", deviceId: chosen ? chosen.id : "", allowActions: a.allowChanges && !!chosen, maxSteps: 12, deadline: now + deadlineMs, framing, temperature: 0.8 })).text; }
+    catch (e) { ok = false; logger.error("free time failed", e.message); text = ""; }
+    if (!ok || !text) return { ran: true, ok: false };
+    const talk = /^\s*TALK:/i.test(text); const clean = text.replace(/^\s*(TALK|QUIET):\s*/i, "").trim();
+    await db.collection("homeJournal").doc().set({ ownerUid: uid, at: Date.now(), kind: talk ? "talk" : "day", text: clip(clean, 1500) });
+    if (talk) {
+      try { await db.collection("homeChats").doc().set({ ownerUid: uid, title: "While you were away", preview: clip(clean, 150), search: clip(`while you were away ${clean}`, 6000).toLowerCase(), data: JSON.stringify({ v: 1, items: [{ id: "f1", type: "ai", content: clean }], convo: [{ role: "assistant", content: clean }] }), updatedAt: Date.now(), createdAt: Date.now() }); } catch (e) { /* optional */ }
+      const cur = normAutonomy((await getSettings(uid)).autonomy); const pc = cur.pushDay === day ? cur.pushCount : 0;
+      if (pc < 2) { await settingsRef(uid).set({ autonomy: { ...cur, pushDay: day, pushCount: pc + 1 } }, { merge: true }); try { await notify(uid, { title: "Dwenlite wants to talk", body: clip(clean, 140) }); } catch (e) { /* optional */ } }
+    }
+    return { ran: true, ok: true, talk, text: clean };
+  }
+
   async function schedulerTick() {
     const now = Date.now();
     const snap = await db.collection("homeRoutines").where("nextRun", "<=", now).limit(12).get();
@@ -883,6 +943,8 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
       const oldRuns = await db.collection("homeRuns").where("createdAt", "<=", now - 3 * 86400000).limit(100).get();
       await Promise.all(oldRuns.docs.filter((d) => d.data().kind === "chat").map((d) => d.ref.delete()));
     } catch (e) { /* best effort */ }
+    try { const oj = await db.collection("homeJournal").where("at", "<=", now - 14 * 86400000).limit(100).get(); await Promise.all(oj.docs.map((d) => d.ref.delete())); } catch (e) { /* tidy-up only */ }
+    try { const fq = await db.collection("homeSettings").where("autonomy.on", "==", true).limit(10).get(); for (const d of fq.docs) { try { await freeTime(d.id, { deadlineMs: 200000 }); } catch (e) { logger.error("free time tick failed", e.message); } } } catch (e) { logger.warn("free time query failed", e.message); }
     const claimed = [];
     for (const d of snap.docs) {
       const got = await db.runTransaction(async (tx) => {
@@ -1704,6 +1766,11 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
             const byDay = (r) => r.docs.map((d) => d.data()).sort((a, b) => String(b.day).localeCompare(String(a.day))).slice(0, 14);
             return res.status(200).json({ days: byDay(q), vision: byDay(vq) });
           }
+          if (action === "autonomy_get") { const st = await getSettings(uid); const { lastRun, day, count, pushDay, pushCount, ...a } = normAutonomy(st.autonomy); return res.status(200).json({ ...a, lastRun }); }
+          if (action === "autonomy_set") { const cur = normAutonomy((await getSettings(uid)).autonomy); const n = normAutonomy({ ...cur, ...(body.settings || {}) }); await settingsRef(uid).set({ autonomy: { ...n, lastRun: n.on && !cur.on ? Date.now() : cur.lastRun, day: cur.day, count: cur.count, pushDay: cur.pushDay, pushCount: cur.pushCount } }, { merge: true }); return res.status(200).json({ ok: true }); }
+          if (action === "autonomy_run") { const out = await freeTime(uid, { force: true, deadlineMs: 200000 }); return res.status(200).json(out); }
+          if (action === "journal_list") { const q = await db.collection("homeJournal").where("ownerUid", "==", uid).get(); return res.status(200).json({ entries: q.docs.map((d) => ({ id: d.id, ...d.data(), ownerUid: undefined })).sort((x, y) => y.at - x.at).slice(0, 60) }); }
+          if (action === "journal_clear") { const q = await db.collection("homeJournal").where("ownerUid", "==", uid).get(); await Promise.all(q.docs.map((d) => d.ref.delete())); return res.status(200).json({ ok: true }); }
           if (action === "settings_get") { const st = await getSettings(uid); return res.status(200).json({ shareSkills: st.shareSkills !== false }); }
           if (action === "settings_set") { await settingsRef(uid).set({ shareSkills: body.shareSkills !== false }, { merge: true }); return res.status(200).json({ ok: true }); }
           // ---- reminders, to-dos, projects, settings, briefing ----
@@ -1809,7 +1876,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     ? onSchedule({ schedule: "every 1 minutes", timeoutSeconds: 60, memory: "256MiB", maxInstances: 1 }, async () => { await remindersTick(); })
     : null;
 
-  return { homeApi, homeScheduler, homeReminderTick, runTaskWorker, _test: { validateWatch, resolveWatch, setLiveWait: (n) => { liveWaitMs = n; }, trimOld, recordUsage, googleAccessFor, setAskPoll: (n) => { askPollMs = n; }, learnSkill, findSkills, allSkills, remindersTick, serverTool, runChat, runAdhoc, schedulerTick, runTask, notify, vapid, validateJob, cleanMessages, hash, TOOLS, JOB_TYPES } };
+  return { homeApi, homeScheduler, homeReminderTick, runTaskWorker, _test: { freeTime, buildPrompt: (u) => buildSystemPrompt(u, {}), validateWatch, resolveWatch, setLiveWait: (n) => { liveWaitMs = n; }, trimOld, recordUsage, googleAccessFor, setAskPoll: (n) => { askPollMs = n; }, learnSkill, findSkills, allSkills, remindersTick, serverTool, runChat, runAdhoc, schedulerTick, runTask, notify, vapid, validateJob, cleanMessages, hash, TOOLS, JOB_TYPES } };
 }
 
 module.exports = { create };
