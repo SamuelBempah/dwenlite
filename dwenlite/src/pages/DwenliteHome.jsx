@@ -8,7 +8,6 @@ import ActionCard from '../components/home/ActionCard';
 import DevicePanel from '../components/home/DevicePanel';
 import PlanCard from '../components/home/PlanCard';
 import ActivityPanel from '../components/home/ActivityPanel';
-import NearbyPanel from '../components/home/NearbyPanel';
 import RoutinesPanel from '../components/home/RoutinesPanel';
 import ChatsPanel from '../components/home/ChatsPanel';
 import { sleep, keepWorking } from '../lib/homeTimer';
@@ -758,7 +757,7 @@ export default function DwenliteHome() {
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setMoreOpen(false)} />
                 <motion.div initial={{ opacity: 0, y: -6, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6, scale: 0.97 }} transition={{ duration: 0.14 }} className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden rounded-2xl border border-white/10 bg-[#17171f] p-1.5 shadow-2xl">
-                  {[[MessagesSquare, 'Earlier chats', () => setPanel('chats')], [CalendarCheck, 'Today', () => setPanel('today')], [Repeat, 'Routines', () => { setRoutineDraft(null); setPanel('routines'); }], [History, 'Activity', () => setPanel('activity')], [Wifi, 'Nearby devices', () => setPanel('nearby')], [Brain, 'What it remembers', () => setPanel('memory')], [SlidersHorizontal, 'Settings', () => setPanel('settings')], [RotateCcw, 'New chat', newChat]].map(([Ic, label, fn]) => (
+                  {[[MessagesSquare, 'Earlier chats', () => setPanel('chats')], [CalendarCheck, 'Today', () => setPanel('today')], [Repeat, 'Routines', () => { setRoutineDraft(null); setPanel('routines'); }], [History, 'Activity', () => setPanel('activity')], [Brain, 'What it remembers', () => setPanel('memory')], [SlidersHorizontal, 'Settings', () => setPanel('settings')], [RotateCcw, 'New chat', newChat]].map(([Ic, label, fn]) => (
                     <button key={label} onClick={() => { setMoreOpen(false); fn(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-slate-200 hover:bg-white/10"><Ic size={17} className="text-violet-300" /> {label}</button>
                   ))}
                 </motion.div>
@@ -916,7 +915,6 @@ export default function DwenliteHome() {
       {panel === 'today' && <TodayPanel key="today" project={project} onPickProject={(p) => { setProject(p); try { localStorage.setItem('dwenliteProject', JSON.stringify(p)); } catch { /* optional */ } }} onClose={() => setPanel(null)} />}
       {panel === 'chats' && <ChatsPanel key="chats" currentId={chatId} onOpen={openChat} onClose={() => setPanel(null)} />}
       {panel === 'routines' && <RoutinesPanel key="routines" devices={devices} draft={routineDraft} onClose={() => setPanel(null)} onRunHere={(p) => { setPanel(null); send(p); }} />}
-      {panel === 'nearby' && <NearbyPanel key="nearby" devices={devices} onClose={() => setPanel(null)} onAsk={(p) => { setPanel(null); send(p); }} />}
       {panel === 'activity' && <ActivityPanel key="activity" devices={devices} onClose={() => setPanel(null)} />}
       {panel === 'devices' && <DevicePanel key="devices" devices={devices} reload={loadDevices} onClose={() => setPanel(null)} />}
 
