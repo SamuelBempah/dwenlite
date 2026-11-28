@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.24.0';
+export const VERSION = '2.25.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1774,7 +1774,8 @@ export function createAgent(opts) {
       } catch { /* arp is optional */ }
       const list = [...byIp.values()].sort((x, y) => x.ip.localeCompare(y.ip, undefined, { numeric: true }));
       await Promise.all(list.map(async (e) => { try { e.name = (await Promise.race([dns.reverse(e.ip), sleep(800).then(() => [])]))[0] || ''; } catch { e.name = ''; } }));
-      return list.length ? `${list.length} device(s) on the network:\n` + list.map((e) => `${e.ip}${e.name ? '  ' + e.name : ''}${e.mac ? '  ' + e.mac : ''}${e.ports.length ? '  open: ' + e.ports.map((p) => PORT_NAMES[p] ? `${p} (${PORT_NAMES[p]})` : p).join(', ') : ''}`).join('\n') : 'No devices answered.';
+      const guess = (e) => { const n = `${e.name || ''}`.toLowerCase(), pt = e.ports || []; if (/iphone|ipad/.test(n) || pt.includes(62078)) return 'iPhone or iPad'; if (/galaxy|android|pixel|oneplus|xiaomi|redmi|tecno|infinix/.test(n) || pt.includes(5555)) return 'Android phone or tablet'; if (/printer|epson|canon|brother|hp.?\w*print/.test(n) || pt.includes(9100)) return 'Printer'; if (pt.includes(8008) || /chromecast|tv|roku|firetv/.test(n)) return 'TV or Chromecast'; if (pt.includes(554)) return 'Camera'; if (pt.includes(3389) || pt.includes(445) || /desktop|laptop|pc\b/.test(n)) return 'Windows computer'; if (pt.includes(1883)) return 'Smart home device'; if (pt.includes(22)) return 'Computer or Raspberry Pi'; if (e.mac && /^[0-9a-f][26ae]:/i.test(e.mac)) return 'Phone or laptop (private Wi-Fi address)'; if (pt.includes(80) || pt.includes(443) || pt.includes(8080)) return 'Router or device with a web page'; return 'Unknown device'; };
+      return list.length ? `${list.length} device(s) on the network:\n` + list.map((e) => `${e.ip}${e.name ? '  ' + e.name : ''}${e.mac ? '  ' + e.mac : ''}  [${guess(e)}]${e.ports.length ? '  open: ' + e.ports.map((p) => PORT_NAMES[p] ? `${p} (${PORT_NAMES[p]})` : p).join(', ') : ''}`).join('\n') : 'No devices answered.';
     },
     async lan_http(a) {
       needShell();
