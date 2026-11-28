@@ -150,7 +150,7 @@ export default function DwenliteHome() {
   devicesRef.current = devices;
   modeRef.current = mode;
 
-  const sendChecked = useRef(false);
+  const sendChecked = useRef(false); const sideRuns = useRef(new Set()); const convoUserId = useRef(null); const sayWait = useRef([]);
   useEffect(() => { try { const d = sessionStorage.getItem('dw_draft'); if (d) { sessionStorage.removeItem('dw_draft'); setInput(d); } } catch { /* nothing to restore */ } }, []);
   const add = (item) => setItems((p) => [...p, item]);
   useEffect(() => { itemsRef.current = items; }, [items]);
@@ -437,6 +437,7 @@ export default function DwenliteHome() {
 
   function stopNow() {
     voiceRef.current && voiceRef.current.stop(); setSpeaking(false);
+    sideRuns.current.forEach((id) => homeCall('run_stop', { id }).catch(() => {}));
     if (runRef.current) { runRef.current.stopping = true; setLive((l) => (l ? { ...l, stopping: true } : l)); homeCall('run_stop', { id: runRef.current.id }).catch(() => {}); return; }
     stopRef.current = true;
     abortRef.current?.abort();
@@ -514,7 +515,8 @@ export default function DwenliteHome() {
     const modeLabel = (IMAGE_MODES.find((m) => m.id === imageMode) || IMAGE_MODES[0]).label.toLowerCase();
     const analysis = [];
     const userId = uid();
-    add({ id: userId, type: 'user', text: t, thumbs: imgs.map((i) => i.url), analysis }); // the picture shows first
+    convoUserId.current = userId;
+    add({ id: userId, type: 'user', text: t, thumbs: imgs.map((i) => i.url), analysis, status: 'sending' }); // the picture shows first
     for (let i = 0; i < imgs.length; i++) {
       const note = uid(); const t0 = Date.now();
       add({ id: note, type: 'reading', state: 'working', startedAt: t0, n: i + 1, total: imgs.length });
@@ -548,7 +550,8 @@ export default function DwenliteHome() {
       await saveNow(); // so the conversation is kept even if the page closes now
       const r = await homeCall('chat_send', { messages: convo.current, chatId: chatIdRef.current, maxSteps: MAX_STEPS, tz: myZone(), projectId: project ? project.id : undefined, maxMinutes: maxMinutes || undefined, googleToken: googleToken() || undefined });
       if (r.fallback || !r.runId) { cloudDown.current = true; add({ id: uid(), type: 'info', text: 'Working from this page (the cloud helper is not available right now).' }); return false; }
-      watchRun(r.runId, 0);
+      if (convoUserId.current) patch(convoUserId.current, { status: 'sent' });
+      watchRun(r.runId, 0, { userId: convoUserId.current });
       return true;
     } catch (e) {
       if (e.status === 429 || (e.status === 400 && !/Unknown action/i.test(e.message || ''))) { setBusy(false); toast.error(e.message); convo.current.pop(); return true; }
@@ -557,20 +560,32 @@ export default function DwenliteHome() {
   }
   async function sayToRun(text) {
     setInput('');
-    add({ id: uid(), type: 'user', text });
-    try { await homeCall('run_say', { id: runRef.current.id, text }); } catch (e) { toast.error(e.message); }
+    const id = uid(); add({ id, type: 'user', text, status: 'sending' });
+    try { const r = await homeCall('run_say', { id: runRef.current.id, text }); patch(id, { status: 'sent', seq: r.seq || 0 }); sayWait.current.push({ id, seq: r.seq || 0 }); } catch (e) { patch(id, { status: 'failed' }); toast.error(e.message); }
   }
-  async function watchRun(runId, after) {
-    runRef.current = { id: runId, after, stopping: false };
-    actionsThisTurn.current = 0; stopRef.current = false; setBusy(true); setLive({ note: 'Starting...', startedAt: Date.now(), stopping: false });
-    voiceRef.current && voiceRef.current.stop();
-    let finalText = ''; let fails = 0;
-    while (mounted.current && runRef.current && runRef.current.id === runId) {
+  // "Send now": a separate task that runs next to the current one
+  async function sendParallel() {
+    const t = input.trim(); if (!t) return; setInput('');
+    const id = uid(); add({ id, type: 'user', text: t, status: 'sending', parallel: true });
+    try {
+      const r = await homeCall('chat_send', { messages: [{ role: 'user', content: t }], maxSteps: MAX_STEPS, tz: myZone(), projectId: project ? project.id : undefined, googleToken: googleToken() || undefined });
+      if (r.fallback || !r.runId) throw new Error('I cannot start a second task right now.');
+      patch(id, { status: 'sent' }); watchRun(r.runId, 0, { side: true, userId: id });
+    } catch (e) { patch(id, { status: 'failed' }); toast.error(e.message); }
+  }
+  async function watchRun(runId, after, opt = {}) {
+    const side = !!opt.side; const R = { id: runId, after, stopping: false };
+    if (side) sideRuns.current.add(runId);
+    else { runRef.current = R; actionsThisTurn.current = 0; stopRef.current = false; setBusy(true); setLive({ note: 'Starting...', startedAt: Date.now(), stopping: false }); voiceRef.current && voiceRef.current.stop(); }
+    let finalText = ''; let fails = 0; let seenSet = false;
+    while (mounted.current && (side ? sideRuns.current.has(runId) : (runRef.current && runRef.current.id === runId))) {
       let j;
-      try { j = await homeCall('run_poll', { id: runId, after: runRef.current.after }); fails = 0; }
+      try { j = await homeCall('run_poll', { id: runId, after: R.after }); fails = 0; }
       catch (e) { if (e.status === 404 || ++fails > 40) { toast.error('Lost track of the task.'); break; } await sleep(2500); continue; }
+      if (!seenSet && opt.userId && (j.status !== 'queued' || j.events.length)) { seenSet = true; patch(opt.userId, { status: 'seen' }); }
+      if (j.steerSeen) { const done = sayWait.current.filter((x) => x.seq <= j.steerSeen); if (done.length) { sayWait.current = sayWait.current.filter((x) => x.seq > j.steerSeen); done.forEach((x) => patch(x.id, { status: 'seen' })); } }
       for (const ev of j.events) {
-        runRef.current.after = Math.max(runRef.current.after, ev.n);
+        R.after = Math.max(R.after, ev.n);
         if (ev.type === 'text') add({ id: uid(), type: 'ai', content: ev.text, typing: false });
         else if (ev.type === 'plan') setItems((p) => { const last = [...p].reverse().find((i) => i.type === 'plan'); if (last && !last.steps.every((x) => x.status === 'done')) return p.map((i) => (i.id === last.id ? { ...i, steps: ev.steps } : i)); return [...p, { id: uid(), type: 'plan', steps: ev.steps }]; });
         else if (ev.type === 'watch') add({ id: `watch_${ev.id}`, type: 'watch', note: ev.note, deviceName: ev.deviceName, state: 'waiting' });
@@ -582,17 +597,18 @@ export default function DwenliteHome() {
         else if (ev.type === 'tool_end') { const fm = /\[file:([\w-]+):(\d+):(\d+)\]/.exec(ev.output || ''); setItems((p) => p.map((i) => (i.id === ev.id ? { ...i, status: ev.status, output: ev.output, ...(fm && i.tool === 'send_file' ? { fileMeta: { jobId: fm[1], total: Number(fm[2]), size: Number(fm[3]), name: String((i.args && i.args.path) || 'file').split(/[\\/]/).pop() } } : {}) } : i))); }
         else if (ev.type === 'done') {
           setItems((p) => p.map((i) => (i.type === 'watch' && i.state === 'waiting' ? { ...i, state: 'timeout' } : i)));
-          (ev.messages || []).forEach((m) => convo.current.push(m));
+          if (!side) (ev.messages || []).forEach((m) => convo.current.push(m));
           finalText = ev.status === 'done' ? ev.text : '';
           if (ev.status === 'done') setItems((p) => p.map((i) => (i.type === 'plan' && i.steps.some((x) => x.status !== 'done') ? { ...i, steps: i.steps.map((x) => ({ ...x, status: 'done' })) } : i)));
           if (ev.status === 'stopped') add({ id: uid(), type: 'info', text: 'Stopped.' });
           if (ev.status === 'error') add({ id: uid(), type: 'info', text: ev.text || 'It ran into a problem.' });
         }
       }
-      setLive((l) => (l ? { ...l, note: j.note || l.note, startedAt: j.startedAt || l.startedAt, stopping: l.stopping || j.stop } : l));
-      if (['done', 'error', 'stopped'].includes(j.status) && runRef.current.after >= (j.eventCount || 0)) break;
+      if (!side) setLive((l) => (l ? { ...l, note: j.note || l.note, startedAt: j.startedAt || l.startedAt, stopping: l.stopping || j.stop } : l));
+      if (['done', 'error', 'stopped'].includes(j.status) && R.after >= (j.eventCount || 0)) break;
       await sleep(j.events.length ? 600 : 1500);
     }
+    if (side) { sideRuns.current.delete(runId); if (finalText && !runRef.current) setBusy(false); return; }
     const mine = runRef.current && runRef.current.id === runId;
     if (mine) runRef.current = null;
     setLive(null); setBusy(false); setBrowserDev(null); returnHome();
@@ -785,6 +801,7 @@ export default function DwenliteHome() {
               <div className="rounded-2xl rounded-br-md bg-violet-600 p-3 text-sm">
                 {m.thumbs && m.thumbs.length > 0 && <div className="mb-2 flex flex-wrap gap-2">{m.thumbs.map((u) => <img key={u} src={u} alt="" className="h-20 rounded-lg object-cover" />)}</div>}
                 {m.text && <p className="whitespace-pre-wrap break-words">{m.text}</p>}
+                {(m.status || m.parallel) && <p className="mt-1 text-right text-[11px] text-violet-200/80">{m.parallel && 'Separate task · '}{m.status === 'sending' ? 'Sending…' : m.status === 'sent' ? '✓ Sent' : m.status === 'seen' ? '✓✓ Seen' : m.status === 'failed' ? 'Not sent' : ''}</p>}
               </div>
             </Appear>
           );
@@ -855,6 +872,7 @@ export default function DwenliteHome() {
             placeholder={isMobile ? (live ? 'Tell it something new...' : 'Ask me anything...') : (live ? 'Tell it something new while it works...' : 'Ask me anything, or tell me what to do on your computer...')}
             className="max-h-40 min-h-[2.75rem] flex-1 resize-none rounded-2xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm outline-none focus:border-violet-500"
           />
+          {live && input.trim() && <button type="button" onClick={sendParallel} title="Start this as a separate task, next to the one that is running" aria-label="Send now as a separate task" className="rounded-xl border border-violet-500/60 px-3 py-3 text-xs font-semibold text-violet-200 hover:bg-violet-500/10">Send now</button>}
           {busy && !live
             ? <motion.button key="stop" initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: [1, 1.07, 1], opacity: 1 }} transition={{ scale: { repeat: Infinity, duration: 1.4 }, opacity: { duration: 0.15 } }} whileTap={{ scale: 0.88 }} onClick={stopNow} aria-label="Stop" className="rounded-xl bg-red-600 p-3 hover:bg-red-500"><Square size={18} fill="currentColor" /></motion.button>
             : <IconBtn key="send" icon={Send} size={18} anim="fly" onClick={() => send()} disabled={!input.trim() && !images.length} aria-label="Send" className="rounded-xl bg-violet-600 p-3 hover:bg-violet-500 disabled:opacity-40" />}

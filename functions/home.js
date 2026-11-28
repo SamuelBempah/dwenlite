@@ -736,7 +736,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
       for (; step < run.maxSteps; step++) {
         const cur = (await ref.get()).data();
         if (cur.stop) { await finish("stopped", "Stopped."); return; }
-        if (cur.steer && cur.steer.length) { messages.push({ role: "user", content: `[The owner says while you work] ${cur.steer.join(" / ")}` }); await ref.update({ steer: [] }); }
+        if (cur.steer && cur.steer.length) { messages.push({ role: "user", content: `[The owner says while you work] ${cur.steer.join(" / ")}` }); await ref.update({ steer: [], steerSeen: cur.steerSent || 0 }); }
         if (run.maxMinutes && Date.now() - (run.startedAt || started) > run.maxMinutes * 60000) { await finish("done", `I reached the ${run.maxMinutes} minute limit you set, so I stopped here. Tell me to carry on if you want me to continue.`); return; }
         if (Date.now() - started > 400000) { // out of time for this turn: save progress and carry on in a fresh one
           await ref.update({ msgs: JSON.stringify(compact(messages)), step, status: "running", trail: JSON.stringify(trail.slice(-40)) });
@@ -1432,7 +1432,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
             const events = [];
             if (upto > after) { const docs = await Promise.all(Array.from({ length: upto - after }, (_, i) => db.collection("homeEvents").doc(`${ref.id}_${after + i + 1}`).get())); docs.forEach((d) => { if (d.exists) { const { ownerUid, runId, ...ev } = d.data(); events.push(ev); } }); }
             if (Date.now() - (r.lastPoll || 0) > 8000) ref.update({ lastPoll: Date.now() }).catch(() => {});
-            return res.status(200).json({ status: r.status, stop: !!r.stop, note: r.note || "", step: r.step || 0, startedAt: r.startedAt || r.createdAt || 0, eventCount: r.eventCount || 0, events });
+            return res.status(200).json({ status: r.status, steerSeen: r.steerSeen || 0, stop: !!r.stop, note: r.note || "", step: r.step || 0, startedAt: r.startedAt || r.createdAt || 0, eventCount: r.eventCount || 0, events });
           }
           if (action === "run_stop") {
             const ref = db.collection("homeRuns").doc(String(body.id || "x")); const snap = await ref.get();
@@ -1454,8 +1454,9 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
             if (!snap.exists || snap.data().ownerUid !== uid) return res.status(404).json({ error: "No such task." });
             if (!["queued", "running", "waiting"].includes(snap.data().status)) return res.status(409).json({ error: "That task has already finished." });
             const text = clip(body.text, 1000).trim(); if (!text) return res.status(400).json({ error: "Say something first." });
-            await ref.update({ steer: [...(snap.data().steer || []), text].slice(-5) });
-            return res.status(200).json({ ok: true });
+            const seq = (snap.data().steerSent || 0) + 1;
+            await ref.update({ steer: [...(snap.data().steer || []), text].slice(-5), steerSent: seq });
+            return res.status(200).json({ ok: true, seq });
           }
           if (action === "run_active") {
             const q = await db.collection("homeRuns").where("ownerUid", "==", uid).get();
