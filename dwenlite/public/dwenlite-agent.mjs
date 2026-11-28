@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.21.0';
+export const VERSION = '2.20.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -515,16 +515,10 @@ switch ($Action) {
 const psDir = () => { const d = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Dwenlite', 'scripts') : os.tmpdir(); try { fs.mkdirSync(d, { recursive: true }); return d; } catch { return os.tmpdir(); } };
 const psFile = (name, content) => { const f = path.join(psDir(), `dwenlite-${name}.ps1`); try { if (fs.readFileSync(f, 'utf8') === content) return f; } catch { /* not there yet */ } fs.writeFileSync(f, content); return f; };
 export const AV_BLOCK = /malicious content|blocked by your antivirus|contains a virus|potentially unwanted|ScriptContainedMaliciousContent/i;
-const avBlockedUntil = new Map(); // script name -> time until which it is not tried again (every try is another alarm in Windows Security)
-const AV_MESSAGE = "Windows Security (your antivirus) is blocking Dwenlite's screenshot script, so screenshots do not work right now. You can still read programs without a picture by using app_ui (read) and list_windows. Tell the owner that to allow screenshots they can open Windows Security, then Virus & threat protection, then Protection history, and choose Allow on device for the Dwenlite item, or add the folder %LOCALAPPDATA%\\Dwenlite to Exclusions.";
-const ps = (file, args, env) => {
-  const key = path.basename(file);
-  if ((avBlockedUntil.get(key) || 0) > Date.now()) { const x = new Error(AV_MESSAGE); x.av = true; return Promise.reject(x); }
-  return run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], { timeout: 30000, env }).catch((e) => {
-    if (AV_BLOCK.test(String(e.stderr || '') + String(e.message || ''))) { avBlockedUntil.set(key, Date.now() + 10 * 60 * 1000); const x = new Error(AV_MESSAGE); x.av = true; throw x; }
-    throw e;
-  });
-};
+const ps = (file, args, env) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], { timeout: 30000, env }).catch((e) => {
+  if (AV_BLOCK.test(String(e.stderr || '') + String(e.message || ''))) { const x = new Error("Your antivirus blocked one of Dwenlite's helper scripts. Open Windows Security, then Virus & threat protection, then Manage settings, then Exclusions, and add the folder %LOCALAPPDATA%\\Dwenlite. Also restore anything it quarantined from Protection history (Allow on device)."); x.av = true; throw x; }
+  throw e;
+});
 
 // ----------------------------------------------------------------------------- web search from this computer (a home connection is not blocked the way a cloud server is)
 const decodeHtml = (s) => String(s).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;|&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
