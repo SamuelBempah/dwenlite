@@ -35,7 +35,7 @@ export default function FreeTimePanel({ devices, onClose, onTalk }) {
     <Sheet onClose={onClose} className="max-h-[88dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-white/10 bg-[#121217] p-5 text-white shadow-2xl sm:rounded-3xl">
       <div>
         <div className="mb-1 flex items-center justify-between"><h2 className="flex items-center gap-2 text-lg font-bold"><Sparkles size={18} className="text-violet-300" /> Free time</h2><button onClick={onClose} aria-label="Close"><X size={22} className="text-slate-400" /></button></div>
-        <p className="mb-3 text-sm text-slate-400">When this is on, Dwenlite spends time on its own while you are away: it looks things up, explores what interests it, keeps a journal, and may ask to talk. It never signs in, posts, messages anyone, spends money or deletes anything.</p>
+        <p className="mb-3 text-sm text-slate-400">When this is on, Dwenlite spends time on its own while you are away: it looks things up, explores what interests it, keeps a journal, and may ask to talk. With a computer and the switches below it can also watch videos and play games. It never signs in itself, posts, messages anyone, spends money or deletes anything.</p>
         {!a && <p className="animate-pulse text-sm text-slate-400">Loading...</p>}
         {a && (
           <div className="space-y-3 rounded-2xl border border-white/10 bg-slate-900/60 p-3 text-sm">
@@ -57,6 +57,8 @@ export default function FreeTimePanel({ devices, onClose, onTalk }) {
                     <label className="block text-xs text-slate-400">Computer it may look around on
                       <select value={a.deviceId || ''} onChange={(e) => save({ deviceId: e.target.value })} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"><option value="">Only the web (no computer)</option>{computers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
                     </label>
+                    {a.deviceId && <Switch on={a.web} onClick={() => save({ web: !a.web })} label="Let it browse and watch videos" hint="Uses its own private browser. If you are signed in to YouTube there, it can open videos, scroll and watch. It never likes, comments or posts." />}
+                    {a.deviceId && <Switch on={a.games} onClick={() => save({ games: !a.games })} label="Let it play games" hint="Opens games like Solitaire and plays with the mouse and keyboard, or chess in the browser." />}
                     {a.deviceId && <Switch on={a.allowChanges} onClick={() => save({ allowChanges: !a.allowChanges })} label="Let it make changes there" hint="Only inside a folder called Dwenlite Free Time in Documents. Off means it only looks." />}
                   </>
                 )}
