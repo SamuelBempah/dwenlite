@@ -26,6 +26,7 @@ import Reports from './pages/Reports';
 import AITeacher from './pages/AITeacher';
 import AdminUsage from './pages/AdminUsage';
 import DwenliteHome from './pages/DwenliteHome';
+import SharedResult from './pages/SharedResult';
 
 import AppLayout from './components/layout/AppLayout';
 import PwaInstallPrompt from './components/PwaInstallPrompt';
@@ -209,6 +210,7 @@ function AppContent() {
         <Route path="/exams-preparation" element={<GuardedRoute component={ExamsPreparation} setShowBanPopup={setShowBanPopup} isAuthenticated={isAuthenticated} isAccountDisabled={isAccountDisabled} />} />
         <Route path="/reports" element={<GuardedRoute component={Reports} setShowBanPopup={setShowBanPopup} isAuthenticated={isAuthenticated} isAccountDisabled={isAccountDisabled} />} />
         <Route path="/ai-teacher" element={<GuardedRoute component={AITeacher} setShowBanPopup={setShowBanPopup} isAuthenticated={isAuthenticated} isAccountDisabled={isAccountDisabled} />} />
+        <Route path="/s/:id" element={<SharedResult />} />
         <Route path="/dwenlite-home" element={<GuardedRoute component={DwenliteHome} setShowBanPopup={setShowBanPopup} isAuthenticated={isAuthenticated} isAccountDisabled={isAccountDisabled} />} />
         <Route path="/admin-usage" element={<GuardedRoute component={AdminUsage} setShowBanPopup={setShowBanPopup} isAuthenticated={isAuthenticated} isAccountDisabled={isAccountDisabled} />} />
         <Route path="*" element={<NotFound />} />

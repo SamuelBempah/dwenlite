@@ -37,6 +37,9 @@ const HOME_SYSTEM =
   "- To find something in the owner's files use find_files (by name, by words inside, by type, size or age) before guessing paths. To check on or tidy their computer use pc_health first and report in plain words; never delete anything without asking, and prefer moving things to the bin.\n" +
   "- For GitHub use the github tool (the owner saves a token on their computer once). Ask before creating issues or comments.\n" +
   "- To work on an Android phone use the android tool: devices, then read (it lists the screen as numbered elements, no picture), then tap/text/key by number, reading again after each step. For Wi-Fi use pair/connect with the address shown in Developer options > Wireless debugging. Use network_scan to find devices on the same network and lan_http to talk to them. Always ask before sending messages, calls or purchases from a phone.\n\n" +
+  "BIG JOBS AND REPEATING JOBS\n" +
+  "- Before a large job (it will take more than about ten steps or five minutes, many screenshots, or a long download or build), call ask_owner once with a plain estimate, like: This could take about 10 minutes and a few pictures. Go ahead? Do not ask for small jobs.\n" +
+  "- When the owner asks for something every day, every week or regularly, save it with the routine tool instead of only describing how.\n\n" +
   "CHECK YOUR OWN WORK\n" +
   "- After you change something (a file, a setting, a page, a phone), verify it: read the file back, run the tests, read the page again. In your final message say plainly \"Checked: ...\" with what you verified, or \"Not checked: ...\" with why not. Never say it worked unless you saw evidence.\n\n" +
   "PROGRAMS ON THE COMPUTER\n" +
@@ -93,6 +96,7 @@ const TOOLS = [
   { name: "notify_phone", description: "Send a notification to the owner's phone right now. Use it when a long task finishes, when something needs their attention, or when they say 'tell my phone' or 'ping me'. Short title and body.", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["body"] },
   { name: "pc_health", description: "Check how the owner's computer is doing: free disk space, memory, how much is in temporary files, Downloads and the bin, large old downloads, start-up programs, virus protection and pending restarts. Read-only: it never deletes anything. For a clean-up, report first, then ask before deleting anything and move things to the bin rather than wiping them.", properties: { device: dev, kind: { type: "string", enum: ["quick", "full"] } }, required: [] },
   { name: "github", description: "The owner's GitHub (uses a token saved on their computer as a login called github). Actions: my_repos, repo, issues, pulls, issue (number), commits, create_issue (title, body), comment (number, body). repo is owner/name. Ask before creating issues or comments.", properties: { device: dev, action: { type: "string", enum: ["my_repos", "repo", "issues", "pulls", "issue", "commits", "create_issue", "comment"] }, repo: { type: "string" }, number: { type: "number" }, state: { type: "string", enum: ["open", "closed"] }, title: { type: "string" }, body: { type: "string" } }, required: ["action"] },
+  { name: "routine", description: "Save, list or delete a repeating routine: a job Dwenlite does by itself on a schedule (for example, every weekday at 8:30 check my downloads folder). action add: name, instructions (what to do, written as a full request), kind (daily, weekdays or interval) with time (the owner's LOCAL time, HH:MM) or every_minutes (15 to 1440), optional device (name) and allow_actions (true only if it must act on the computer). action list: shows routines with ids. action delete: id. Use this when the owner says to do something every day, every week, or on a regular basis.", properties: { action: { type: "string", enum: ["add", "list", "delete"] }, name: { type: "string" }, instructions: { type: "string" }, kind: { type: "string", enum: ["daily", "weekdays", "interval"] }, time: { type: "string" }, every_minutes: { type: "number" }, device: { type: "string" }, allow_actions: { type: "boolean" }, id: { type: "string" } }, required: ["action"] },
   { name: "reminder", description: "Set, list or delete reminders for the owner; each one sends a notification to their phone at the time. action add: text and EITHER at (the owner's LOCAL date and time, like 2026-12-01T09:00) OR in_minutes; optional repeat (none, daily, weekdays, weekly). action list: shows the pending reminders with ids. action delete: id. Use the owner's time zone and local time given in your instructions.", properties: { action: { type: "string", enum: ["add", "list", "delete"] }, text: { type: "string" }, at: { type: "string" }, in_minutes: { type: "number" }, repeat: { type: "string", enum: ["none", "daily", "weekdays", "weekly"] }, id: { type: "string" } }, required: ["action"] },
   { name: "todo", description: "The owner's to-do list. action add (text), list, done (id), delete (id).", properties: { action: { type: "string", enum: ["add", "list", "done", "delete"] }, text: { type: "string" }, id: { type: "string" } }, required: ["action"] },
   { name: "project_note", description: "Add a short note to the notes of the project the owner is working in (see CURRENT PROJECT in your instructions). Use it for decisions, names, links and progress worth remembering for this project.", properties: { text: { type: "string" } }, required: ["text"] },
@@ -135,7 +139,7 @@ function create({ admin, db, logger, axios, cors, onRequest, onSchedule, onTaskD
   const NEVER = 9e15; // nextRun for routines that are not scheduled
 
   // Anyone signed in may use Home (no admin list). To protect the AI budget each person gets a daily allowance.
-  const SERVER_TOOLS = new Set(["reminder", "todo", "project_note", "suggest_memory", "notify_phone", "run_when_online"]);
+  const SERVER_TOOLS = new Set(["routine", "reminder", "todo", "project_note", "suggest_memory", "notify_phone", "run_when_online"]);
 const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30, bgtask: 25, chatsave: 400 };
   // Admins (ADMIN_EMAILS) have no limits anywhere in Home.
   const isAdminDecoded = (decoded) => adminsApi.isAdmin(decoded);
@@ -574,6 +578,31 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
   }
   async function serverTool(uid, name, a, ctx = {}) {
     const tz = validZone(ctx.tz);
+    if (name === "routine") {
+      if (a.action === "list") {
+        const q = await db.collection("homeRoutines").where("ownerUid", "==", uid).get();
+        return q.docs.length ? q.docs.map((d) => { const r = d.data(); const s = r.schedule; return `id ${d.id}: ${r.name} - ${s ? (s.kind === "interval" ? `every ${s.everyMinutes} minutes` : `${s.kind} at ${s.time}`) : "not scheduled"}${r.enabled === false ? " (paused)" : ""}`; }).join("\n") : "No routines are saved.";
+      }
+      if (a.action === "delete") {
+        const ref = db.collection("homeRoutines").doc(String(a.id || "x")); const d = await ref.get();
+        if (!d.exists || d.data().ownerUid !== uid) return "No routine with that id.";
+        await ref.delete(); return "Routine deleted.";
+      }
+      if (a.action === "add") {
+        const name = clip(a.name, 60).trim(); const prompt = clip(a.instructions, 2000).trim();
+        if (!name || !prompt) return "Error: give the routine a name and instructions.";
+        let schedule;
+        if (a.kind === "interval") schedule = { kind: "interval", everyMinutes: Math.max(15, Math.min(1440, Number(a.every_minutes) || 60)) };
+        else if ((a.kind === "daily" || a.kind === "weekdays") && /^\d{1,2}:\d{2}$/.test(a.time || "")) schedule = { kind: a.kind, time: a.time, tz: routines.validTz(ctx.tz) ? ctx.tz : "UTC" };
+        if (!schedule || (schedule.kind !== "interval" && !routines.computeNextRun(schedule))) return "Error: I need a kind (daily, weekdays or interval) and a time like 08:30 or every_minutes.";
+        let deviceId = "";
+        if (a.device) { const q = await db.collection("homeDevices").where("ownerUid", "==", uid).get(); const m = q.docs.find((d) => String(d.data().name || "").toLowerCase() === String(a.device).toLowerCase()); if (m) deviceId = m.id; }
+        const ref = db.collection("homeRoutines").doc();
+        await ref.set({ ownerUid: uid, name, prompt, deviceId, schedule, allowActions: !!a.allow_actions && !!deviceId, watch: false, trigger: null, enabled: true, nextRun: routines.computeNextRun(schedule) });
+        return `Saved. "${name}" will run ${schedule.kind === "interval" ? `every ${schedule.everyMinutes} minutes` : `${schedule.kind === "weekdays" ? "every weekday" : "every day"} at ${schedule.time}`}. The owner can pause or change it in Routines.`;
+      }
+      return "Error: unknown action.";
+    }
     if (name === "reminder") {
       if (a.action === "list") {
         const q = await db.collection("homeReminders").where("ownerUid", "==", uid).get();
@@ -726,7 +755,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
       if (status === "done" && !(run.skillIds && run.skillIds.length)) { const lastUser = [...messages.slice(0, run.baseLen)].reverse().find((m) => m.role === "user"); await learnSkill(uid, lastUser ? lastUser.content : run.name, trail, trail.filter((t) => !t.ok).length); }
       await recordUsage(tokens);
       const cur = (await ref.get()).data();
-      if (Date.now() - (cur.lastPoll || 0) > 20000) { try { await notify(uid, { title: status === "error" ? "Dwenlite Home hit a problem" : status === "stopped" ? "Stopped" : "Dwenlite Home finished", body: text || "Finished." }); } catch (e) { /* optional */ } }
+      if (Date.now() - (cur.lastPoll || 0) > 20000) { try { const first = String(text || "Finished.").replace(/[#*`_>\[\]]/g, "").split(/(?<=[.!?])\s+/)[0]; await notify(uid, { title: status === "error" ? "Hit a problem: " + clip(run.name, 40) : status === "stopped" ? "Stopped: " + clip(run.name, 40) : "Done: " + clip(run.name, 50), body: clip(first, 140) }); } catch (e) { /* optional */ } }
     };
     const devs = (await buildSystemPrompt(uid, { tz: run.tz, projectId: run.projectId })).devs;
     const linkedG = await googleLinked(uid);
@@ -1091,6 +1120,11 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
             const out = await fireTrigger(rref.id, rd.data(), `A link for this routine was called.${body.text ? ` Message: ${clip(body.text, 1000)}` : ""}`);
             return res.status(out.fired ? 200 : 429).json({ ok: out.fired, ...(out.fired ? {} : { error: `Not started (${out.why}).` }) });
           }
+          if (action === "share_get") { // anyone with the link can read a result its owner chose to share
+            const sd = await db.collection("homeShares").doc(String(body.id || "x")).get();
+            if (!sd.exists || (sd.data().expires || 0) < Date.now()) return res.status(404).json({ error: "This link is not available any more." });
+            const { ownerUid, ...pub } = sd.data(); return res.status(200).json(pub);
+          }
           // ================= pairing: a short code from the app turns into a device key on the computer (no keys are copied by hand) =================
           if (action === "agent_pair") {
             const code = String(body.code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -1354,6 +1388,14 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
           }
 
           // ---- saved routines ----
+          if (action === "share_create") { // turns a finished answer into a link that anyone can open (it expires in 30 days)
+            if (!(await capUsage(uid, "push"))) return res.status(429).json({ error: "You have shared a lot today. Try again tomorrow." });
+            const text = clip(body.text, 20000); if (!text.trim()) return res.status(400).json({ error: "There is nothing to share." });
+            let budget = 600000; const images = (Array.isArray(body.images) ? body.images : []).slice(0, 4).map((i) => String(i && i.image || "")).filter((s) => /^[A-Za-z0-9+/=]+$/.test(s) && (budget -= s.length) > 0);
+            const ref = db.collection("homeShares").doc(crypto.randomBytes(9).toString("base64url"));
+            await ref.set({ ownerUid: uid, title: clip(body.title, 100) || "Shared from Dwenlite", text, images, created: Date.now(), expires: Date.now() + 30 * 86400000 });
+            return res.status(200).json({ id: ref.id });
+          }
           if (action === "routine_list") {
             const q = await db.collection("homeRoutines").where("ownerUid", "==", uid).get();
             return res.status(200).json({ routines: q.docs.map((d) => { const x = d.data(); return { id: d.id, name: x.name, prompt: x.prompt, deviceId: x.deviceId || "", schedule: x.schedule || null, trigger: x.trigger || null, once: !!x.once, hasHook: !!x.hookHash, allowActions: !!x.allowActions, watch: !!x.watch, enabled: x.enabled !== false, nextRun: x.nextRun && x.nextRun < NEVER ? x.nextRun : 0, lastRun: x.lastRun || 0, lastStatus: x.lastStatus || "", lastText: x.lastText || "", running: !!(x.running && Date.now() - x.running < 600000) }; }).sort((a, b) => a.name.localeCompare(b.name)) });

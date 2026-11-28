@@ -1,6 +1,6 @@
 /* global __BUILD_ID__ */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Home, Monitor, Brain, SlidersHorizontal, RotateCcw, History, Repeat, Mic, Volume2, VolumeX, Bell, BookmarkPlus, FileUp, MessagesSquare, Radio, Mail, Paperclip, Camera, Send, Square, X, Wifi, WifiOff, ShieldAlert, Trash2, Sparkles, CalendarCheck, Globe, MoreHorizontal } from 'lucide-react';
+import { Home, Monitor, Brain, SlidersHorizontal, RotateCcw, History, Repeat, Mic, Volume2, VolumeX, Bell, BookmarkPlus, FileUp, MessagesSquare, Radio, Mail, Paperclip, Camera, Send, Square, X, Wifi, WifiOff, ShieldAlert, Trash2, Sparkles, CalendarCheck, Globe, MoreHorizontal, Share2, Headphones } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { auth } from '../firebase';
 import ChatAnswer from '../components/ChatAnswer';
@@ -150,7 +150,7 @@ export default function DwenliteHome() {
   devicesRef.current = devices;
   modeRef.current = mode;
 
-  const sendChecked = useRef(false); const sideRuns = useRef(new Set()); const convoUserId = useRef(null); const sayWait = useRef([]);
+  const sendChecked = useRef(false); const [tasks, setTasks] = useState([]); const [target, setTarget] = useState(null); const sideRuns = useRef(new Set()); const convoUserId = useRef(null); const sayWait = useRef([]);
   useEffect(() => { try { const d = sessionStorage.getItem('dw_draft'); if (d) { sessionStorage.removeItem('dw_draft'); setInput(d); } } catch { /* nothing to restore */ } }, []);
   const add = (item) => setItems((p) => [...p, item]);
   useEffect(() => { itemsRef.current = items; }, [items]);
@@ -435,6 +435,16 @@ export default function DwenliteHome() {
     }
   }
 
+  function stopTask(id) { homeCall('run_stop', { id }).catch(() => {}); if (runRef.current && runRef.current.id === id) { runRef.current.stopping = true; setLive((l) => (l ? { ...l, stopping: true } : l)); } }
+  async function shareText(text, idx) {
+    try {
+      const imgs = items.slice(0, idx).filter((i) => i.type === 'image' && i.image).slice(-3).map((i) => ({ image: i.image }));
+      const r = await homeCall('share_create', { text, title: (lastPrompt.current || 'Shared from Dwenlite').slice(0, 90), images: imgs });
+      const url = `${window.location.origin}/s/${r.id}`;
+      try { await navigator.clipboard.writeText(url); toast.success('Link copied. It works for 30 days.'); } catch { window.prompt('Copy this link', url); }
+    } catch (e) { toast.error(e.message); }
+  }
+  function startVoiceMode() { if (!speakOn) toggleSpeak(); fromMic.current = true; if (!listening) startMic(); }
   function stopNow() {
     voiceRef.current && voiceRef.current.stop(); setSpeaking(false);
     sideRuns.current.forEach((id) => homeCall('run_stop', { id }).catch(() => {}));
@@ -504,7 +514,8 @@ export default function DwenliteHome() {
   }
   async function send(textOverride) {
     let t = (textOverride ?? input).trim();
-    if (runRef.current && t) { await sayToRun(t); return; }
+    if (target && t && sideRuns.current.has(target)) { await sayToRun(t, target); return; }
+    if (runRef.current && t) { await sayToRun(t, target && target === runRef.current.id ? target : undefined); return; }
     if (busy || (!t && !images.length)) return;
     if (!sendChecked.current) { sendChecked.current = true; setBusy(true); const reloading = await updateIfOutdated(t); sendChecked.current = false; setBusy(false); if (reloading) return; }
     micRef.current && micRef.current.stop(); setListening(false);
@@ -558,10 +569,10 @@ export default function DwenliteHome() {
       cloudDown.current = true; return false;
     }
   }
-  async function sayToRun(text) {
+  async function sayToRun(text, toId) {
     setInput('');
     const id = uid(); add({ id, type: 'user', text, status: 'sending' });
-    try { const r = await homeCall('run_say', { id: runRef.current.id, text }); patch(id, { status: 'sent', seq: r.seq || 0 }); sayWait.current.push({ id, seq: r.seq || 0 }); } catch (e) { patch(id, { status: 'failed' }); toast.error(e.message); }
+    try { const r = await homeCall('run_say', { id: toId || runRef.current.id, text }); patch(id, { status: 'sent', seq: r.seq || 0 }); sayWait.current.push({ id, seq: r.seq || 0 }); } catch (e) { patch(id, { status: 'failed' }); toast.error(e.message); }
   }
   // "Send now": a separate task that runs next to the current one
   async function sendParallel() {
@@ -570,11 +581,12 @@ export default function DwenliteHome() {
     try {
       const r = await homeCall('chat_send', { messages: [{ role: 'user', content: t }], maxSteps: MAX_STEPS, tz: myZone(), projectId: project ? project.id : undefined, googleToken: googleToken() || undefined });
       if (r.fallback || !r.runId) throw new Error('I cannot start a second task right now.');
-      patch(id, { status: 'sent' }); watchRun(r.runId, 0, { side: true, userId: id });
+      patch(id, { status: 'sent' }); watchRun(r.runId, 0, { side: true, userId: id, name: t.slice(0, 40) });
     } catch (e) { patch(id, { status: 'failed' }); toast.error(e.message); }
   }
   async function watchRun(runId, after, opt = {}) {
     const side = !!opt.side; const R = { id: runId, after, stopping: false };
+    setTasks((p) => [...p.filter((x) => x.id !== runId), { id: runId, name: opt.name || (lastPrompt.current || 'Task').slice(0, 40), side, note: 'Starting...' }]);
     if (side) sideRuns.current.add(runId);
     else { runRef.current = R; actionsThisTurn.current = 0; stopRef.current = false; setBusy(true); setLive({ note: 'Starting...', startedAt: Date.now(), stopping: false }); voiceRef.current && voiceRef.current.stop(); }
     let finalText = ''; let fails = 0; let seenSet = false;
@@ -604,10 +616,12 @@ export default function DwenliteHome() {
           if (ev.status === 'error') add({ id: uid(), type: 'info', text: ev.text || 'It ran into a problem.' });
         }
       }
+      setTasks((p) => p.map((x) => (x.id === runId ? { ...x, note: j.note || x.note } : x)));
       if (!side) setLive((l) => (l ? { ...l, note: j.note || l.note, startedAt: j.startedAt || l.startedAt, stopping: l.stopping || j.stop } : l));
       if (['done', 'error', 'stopped'].includes(j.status) && R.after >= (j.eventCount || 0)) break;
       await sleep(j.events.length ? 600 : 1500);
     }
+    setTasks((p) => p.filter((x) => x.id !== runId)); setTarget((x) => (x === runId ? null : x));
     if (side) { sideRuns.current.delete(runId); if (finalText && !runRef.current) setBusy(false); return; }
     const mine = runRef.current && runRef.current.id === runId;
     if (mine) runRef.current = null;
@@ -808,6 +822,7 @@ export default function DwenliteHome() {
           if (m.type === 'ai') return (
             <Appear key={m.id} y={8} className="max-w-[96%] rounded-2xl rounded-bl-md bg-slate-800 p-3 text-sm text-slate-200 sm:max-w-[85%]">
               <ChatAnswer content={plainText(m.content)} typing={m.typing} live={m.live} />
+              {!m.typing && !m.live && String(m.content || '').length > 80 && <button type="button" onClick={() => shareText(plainText(m.content), items.findIndex((x) => x.id === m.id))} className="mt-2 flex items-center gap-1 text-[11px] text-slate-400 hover:text-violet-300"><Share2 size={12} /> Share</button>}
             </Appear>
           );
           if (m.type === 'reading') return <div key={m.id} className="max-w-[96%] sm:max-w-[85%]"><ReadingCard item={m} /></div>;
@@ -843,6 +858,19 @@ export default function DwenliteHome() {
 
       {/* composer */}
       <div className="border-t border-white/10 bg-slate-950/60 px-3 pb-3 pt-2 md:px-6">
+        {tasks.length > 1 && (
+          <div className="mb-2 flex gap-2 overflow-x-auto pb-1">
+            {tasks.map((x) => (
+              <div key={x.id} className={`flex min-w-[10rem] max-w-[14rem] shrink-0 items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs ${target === x.id ? 'border-violet-400 bg-violet-500/15' : 'border-white/10 bg-slate-900'}`}>
+                <button type="button" onClick={() => setTarget((t) => (t === x.id ? null : x.id))} className="min-w-0 flex-1 text-left" title="Tap to talk to this task">
+                  <span className="block truncate font-medium text-slate-100">{x.name}</span>
+                  <span className="block truncate text-[11px] text-slate-400">{target === x.id ? 'Your next message goes here' : x.note}</span>
+                </button>
+                <button type="button" onClick={() => stopTask(x.id)} aria-label="Stop this task" className="rounded-md p-1 text-slate-400 hover:bg-red-500/20 hover:text-red-300"><Square size={13} /></button>
+              </div>
+            ))}
+          </div>
+        )}
         {images.length > 0 && (
           <div className="mb-2 flex flex-wrap items-center gap-2">
             {images.map((im) => (
@@ -862,6 +890,7 @@ export default function DwenliteHome() {
           <input ref={camRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { addImages(e.target.files); e.target.value = ''; }} />
           <IconBtn icon={Paperclip} size={20} anim="tilt" onClick={() => fileRef.current?.click()} aria-label="Attach an image or a file" title="Attach an image, or send a file to your computer" className="rounded-xl p-2.5 text-slate-400 hover:bg-white/10 hover:text-white" />
           <IconBtn icon={Camera} size={20} anim="pop" onClick={() => camRef.current?.click()} aria-label="Take a photo" className="max-sm:hidden rounded-xl p-2.5 text-slate-400 hover:bg-white/10 hover:text-white" />
+          <IconBtn icon={Headphones} size={20} anim="pulse" onClick={startVoiceMode} aria-label="Voice mode" title="Voice mode: talk and hear the answers, hands free" className="rounded-xl p-3 text-slate-300 hover:bg-white/5" />
           <IconBtn icon={listening ? Mic : Mic} size={20} anim="pulse" onClick={toggleMic} aria-label={listening ? 'Stop listening' : 'Talk'} title="Talk instead of typing" className={`rounded-xl p-2.5 transition-colors ${listening ? 'bg-red-500/20 text-red-300' : 'text-slate-400 hover:bg-white/10 hover:text-white'}`} />
           <textarea
             value={input}
