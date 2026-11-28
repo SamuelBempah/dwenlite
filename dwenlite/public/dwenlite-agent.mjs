@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.22.0';
+export const VERSION = '2.23.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -478,7 +478,26 @@ switch ($Action) {
 // The small PowerShell scripts live in one fixed folder inside Dwenlite's own folder (written only when they change), so one antivirus exclusion for that folder covers them.
 const psDir = () => { const d = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Dwenlite', 'scripts') : os.tmpdir(); try { fs.mkdirSync(d, { recursive: true }); return d; } catch { return os.tmpdir(); } };
 const psFile = (name, content) => { const f = path.join(psDir(), `dwenlite-${name}.ps1`); try { if (fs.readFileSync(f, 'utf8') === content) return f; } catch { /* not there yet */ } fs.writeFileSync(f, content); return f; };
-const ps = (file, args) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], { timeout: 30000 });
+// If Windows Security (the antivirus) blocks something during a session, ask it what it blocked and tell the assistant how the owner can fix it.
+export const AV_BLOCK = /malicious content|blocked by your antivirus|contains a virus|potentially unwanted|ScriptContainedMaliciousContent|controlled folder access/i;
+const DEFENDER_QUERY = "$d = Get-MpThreatDetection | Sort-Object InitialDetectionTime -Descending | Select-Object -First 1; if ($d) { $n = ''; try { $n = (Get-MpThreat -ThreatID $d.ThreatID).ThreatName } catch { }; '{0}|{1}|{2}' -f $d.InitialDetectionTime, $n, ($d.Resources -join '; ') }";
+export function blockMessage(found, controlled) {
+  const what = found && found.name ? ` It reported "${found.name}"${found.file ? ` for ${found.file}` : ''}${found.when ? ` at ${found.when}` : ''}.` : '';
+  const steps = controlled
+    ? '1. Open Windows Security, then Virus & threat protection, then Ransomware protection, then Allow an app through Controlled folder access. 2. Add the program Dwenlite uses (node.exe in %LOCALAPPDATA%\\Dwenlite\\node) and try again.'
+    : '1. Press the Windows key, type PowerShell, right-click it and choose Run as administrator. 2. Paste: Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\\Dwenlite" (this tells Windows not to scan Dwenlite\'s own folder). 3. Open Windows Security, then Virus & threat protection, then Protection history, find the Dwenlite item, choose Actions, then Allow on device. 4. Tell me when it is done and I will try again.';
+  return `Windows Security (the antivirus) blocked something Dwenlite just tried to do.${what} For the assistant: explain this to the owner in plain words and give them these steps, and do not repeat the blocked action until they say it is fixed (programs can still be read with app_ui and list_windows). ${steps}`;
+}
+export async function explainBlock(text, query = async () => (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', DEFENDER_QUERY], { timeout: 15000 })).stdout) {
+  let found = null;
+  if (IS_WIN || query) { try { const [when, name, file] = String(await query()).trim().split('|'); if (name || file) found = { when: (when || '').trim(), name: (name || '').trim(), file: (file || '').replace(/^amsi:_?/i, '').trim() }; } catch { /* Windows may not let us read its history: the steps still apply */ } }
+  return blockMessage(found, /controlled folder access/i.test(String(text)) && !/malicious content|virus/i.test(String(text)));
+}
+const ps = (file, args) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], { timeout: 30000 }).catch(async (e) => {
+  const text = String(e.stderr || '') + String(e.message || '');
+  if (AV_BLOCK.test(text)) { const x = new Error(await explainBlock(text)); x.av = true; throw x; }
+  throw e;
+});
 
 // ----------------------------------------------------------------------------- web search from this computer (a home connection is not blocked the way a cloud server is)
 const decodeHtml = (s) => String(s).replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#x27;|&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
@@ -1278,17 +1297,6 @@ export async function ollamaSee({ b64, prompt, model, base = OLLAMA(), fetchFn =
 }
 const LOCAL_PROMPT = 'You are the eyes of an AI that operates a computer. Describe this screenshot concisely: the active window or app, the visible text that matters, any errors (verbatim) and what is clickable or typeable that is relevant to the instruction. For every control you mention that can be clicked, give its centre on a 0-1000 grid as: label @ x,y (x across, y down). Do not invent controls that are not visible.';
 
-// Taking a picture of one window: if the window is not there under that name, show the whole screen instead of failing; if the grab hiccups, try once more.
-export async function grabWithFallback(grab, app, pause = (ms) => new Promise((r) => setTimeout(r, ms))) {
-  try { return { r: await grab(app), note: '' }; }
-  catch (e1) {
-    const why = String(e1.stderr || e1.message);
-    if (app && /Could not find a window|only '.*' window is the Dwenlite/i.test(why)) return { r: await grab(''), note: `[There is no window called "${String(app).slice(0, 60)}" right now, so this is the whole screen.]` };
-    if (/Could not find a window/i.test(why)) throw e1;
-    await pause(800); return { r: await grab(app), note: '' };
-  }
-}
-
 // Waiting for slow things (a download, an install, a build): checked here, on this computer, so nothing is held up in the cloud.
 // evalWatch looks once and says whether what we are waiting for has happened. st is the memory between looks.
 export async function evalWatch(check, st, d) {
@@ -2019,7 +2027,7 @@ export function createAgent(opts) {
           try { if (IS_WIN) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F']); else process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* gone */ } }
         }, timeout);
         child.on('error', (e) => { clearTimeout(killer); resolve(`Could not start the command: ${e.message}`); });
-        child.on('close', (code) => { clearTimeout(killer); resolve(`${clip(out, MAX_OUT).trimEnd()}\n[exit code ${code}${timedOut ? `, stopped after ${timeout / 1000}s timeout` : ''}]`); });
+        child.on('close', async (code) => { clearTimeout(killer); let note = ''; if (IS_WIN && code !== 0 && AV_BLOCK.test(out)) { try { note = `\n${await explainBlock(out)}`; } catch { /* the plain output is enough */ } } resolve(`${clip(out, MAX_OUT).trimEnd()}${note}\n[exit code ${code}${timedOut ? `, stopped after ${timeout / 1000}s timeout` : ''}]`); });
       });
     },
     // bring the Dwenlite Home page (browser tab or installed app) back in front so the owner sees what happened
@@ -2059,11 +2067,11 @@ Start-Process $u`;
     async screenshot(a) {
       needGui();
       const out = path.join(os.tmpdir(), `dwenlite-shot-${Date.now()}.${IS_WIN || IS_MAC ? 'jpg' : 'png'}`);
-      let notFoundNote = ''; let shotTitle = ''; let offX = 0; let offY = 0; let screenW; let screenH; let pointsW; let pointsH; let file = out;
+      let shotTitle = ''; let offX = 0; let offY = 0; let screenW; let screenH; let pointsW; let pointsH; let file = out;
       try {
         if (IS_WIN) {
           const grab = (app) => ps(psFile('shot', PS_SHOT), ['-Out', out, '-MaxW', '1024', ...(app ? ['-App', String(app)] : [])]); // (an empty text would be lost on the way to PowerShell, so the app is only passed when there is one)
-          const got = await grabWithFallback(grab, a.app); const r = got.r; notFoundNote = got.note;
+          const r = await grab(a.app);
           const [dims, ttl] = r.stdout.trim().split('|'); [screenW, screenH, offX, offY] = dims.split('x').map(Number); shotTitle = (ttl || '').trim();
         } else if (IS_MAC) {
           await run('screencapture', ['-x', '-t', 'jpg', out]);
@@ -2095,8 +2103,7 @@ Start-Process $u`;
         const r = await see({ image: buf.toString('base64'), mime: buf[0] === 0xff ? 'image/jpeg' : 'image/png', look: a.look, width: sz.w, height: sz.h });
         text = r.text;
       } catch (e) { text = `(The screenshot was taken but could not be read by the image model: ${e.message})`; }
-      if (a.app && shotTitle && !notFoundNote) text = `[Captured window: "${shotTitle}"]\n${text}`;
-      if (notFoundNote) text = `${notFoundNote}\n${text}`;
+      if (a.app && shotTitle) text = `[Captured window: "${shotTitle}"]\n${text}`;
       return { text, image: buf.length < 520000 ? buf.toString('base64') : '' };
     },
     async click(a) {
