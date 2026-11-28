@@ -40,6 +40,7 @@ const HOME_SYSTEM =
   "CHECK YOUR OWN WORK\n" +
   "- After you change something (a file, a setting, a page, a phone), verify it: read the file back, run the tests, read the page again. In your final message say plainly \"Checked: ...\" with what you verified, or \"Not checked: ...\" with why not. Never say it worked unless you saw evidence.\n\n" +
   "PROGRAMS ON THE COMPUTER\n" +
+  "- For anything slow (a download, install, build, copy, update) do NOT keep checking in a loop. Start it so it runs by itself (a detached command, for example Start-Process, with its output going to a log file in the work folder), then call wait_for with a check: process_exit, a file that stops growing, a command that succeeds or prints something, or a web address that answers. You carry on the moment it finishes, changes or fails. Say in one short line what you are waiting for.\n" +
   "- To start a program for the owner use the open_app tool (never Start-Process or a plain command): it opens behind everything else and leaves their own window in front, so they are not disturbed. Then work in it in the background with its name as app. Use mode small only if they want to watch it.\n\n" +
   "DOCUMENTS AND PROGRAMS\n" +
   "- To make or read Word, Excel, PDF or CSV files use the document tool: it writes real files directly. Do not drive Word or Excel through the screen for that. For other Windows programs use app_ui (read, then click/type by number) before screenshots.\n\n" +
@@ -86,6 +87,7 @@ const TOOLS = [
   { name: "clipboard", description: "Read or set the clipboard of the owner's computer. action read: what is copied there now. action write: put text there so the owner can paste it. Ask before reading it unless they asked you to: it can hold private things.", properties: { device: dev, action: { type: "string", enum: ["read", "write"] }, text: { type: "string" } }, required: ["action"] },
   { name: "pc_control", description: "Basic controls on the owner's computer: lock it, put it to sleep, volume up or down (times), mute, play/pause, next and previous track.", properties: { device: dev, action: { type: "string", enum: ["lock", "sleep", "volume_up", "volume_down", "mute", "play_pause", "next", "previous"] }, times: { type: "number" } }, required: ["action"] },
   { name: "run_when_online", description: "Queue a job for a computer that is offline or asleep right now: it starts by itself when that computer comes back, and the owner gets a notification when it finishes. Use it when a device is offline and the owner wants the job done anyway. prompt must be complete instructions. Set allow_changes only if the owner clearly asked for things to be changed or sent.", properties: { device: dev, prompt: { type: "string" }, allow_changes: { type: "boolean" } }, required: ["prompt"] },
+  { name: "wait_for", description: "Wait for something slow on the owner's computer (a download, an install, a build, a copy, an update, a program that must finish) WITHOUT holding things up: the computer watches it by itself and you continue the moment it finishes, changes or fails. First START the slow thing so it keeps running on its own (for example Start-Process or a command writing to a log file in the work folder), then call wait_for. check.type: process_exit (name or pid: wait until that program has stopped), file (path; until exists, stable = it stopped growing, or changes), command (command that only reads things; until success = it exits 0, contains = its output includes text, changes = its output differs from now, stable = its output stopped changing), url (url; until ok = it answers, or contains = the page includes text). every_s = how often to check (default 15). max_minutes = give up after this long (default 60, at most 480). Never loop with run_shell to wait.", properties: { device: dev, check: { type: "object", properties: { type: { type: "string", enum: ["process_exit", "file", "command", "url"] }, name: { type: "string" }, pid: { type: "number" }, path: { type: "string" }, command: { type: "string" }, url: { type: "string" }, until: { type: "string", enum: ["exists", "stable", "changes", "success", "contains", "ok"] }, contains: { type: "string" } }, required: ["type"] }, every_s: { type: "number" }, max_minutes: { type: "number" } }, required: ["check"] },
   { name: "need_you", description: "Ask the owner to step in with the private browser: to sign in to an account, pass a security check, enter a code, or do something only they can. They get a notification and a button that opens the browser so they can do it themselves. Wait for the answer, then carry on in the same browser (the sign-in is kept). Never ask them to type a password or code in the chat. If a saved login exists, use that instead.", properties: { device: dev, reason: { type: "string", description: "One plain sentence: what they need to do and on which site." } }, required: ["reason"] },
   { name: "ask_owner", description: "Pause and ask the owner to approve something risky, with Approve and Deny buttons on their phone and a notification. Use it BEFORE deleting files in bulk, uninstalling, changing system or account settings, spending money, or sending any message, email or post. Ask one clear question saying exactly what will happen. Returns yes or no.", properties: { question: { type: "string" } }, required: ["question"] },
   { name: "notify_phone", description: "Send a notification to the owner's phone right now. Use it when a long task finishes, when something needs their attention, or when they say 'tell my phone' or 'ping me'. Short title and body.", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["body"] },
@@ -466,6 +468,52 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     }
   }
   async function googleLinked(uid) { try { const d = await db.collection("homeGoogleTokens").doc(uid).get(); return d.exists && !!gId() && !!gSecret(); } catch (e) { return false; } }
+  // ---- waiting for slow things: the computer watches by itself, and the task carries on when it is over ----
+  function validateWatch(a) {
+    const c = a && typeof a === "object" ? a : {}; const num = (v, lo, hi) => typeof v === "number" && isFinite(v) && v >= lo && v <= hi;
+    if (c.type === "process_exit") { if (num(c.pid, 1, 4194304)) return { type: "process_exit", pid: Math.floor(c.pid) }; if (typeof c.name === "string" && /^[\w.\- ]{1,60}$/.test(c.name)) return { type: "process_exit", name: c.name }; return null; }
+    if (c.type === "file") { if (typeof c.path !== "string" || !c.path.trim() || c.path.length > 1000) return null; return { type: "file", path: c.path.trim(), until: ["exists", "stable", "changes"].includes(c.until) ? c.until : "exists" }; }
+    if (c.type === "command") { if (typeof c.command !== "string" || !c.command.trim() || c.command.length > 2000) return null; const until = ["success", "contains", "changes", "stable"].includes(c.until) ? c.until : "success"; if (until === "contains" && !(typeof c.contains === "string" && c.contains)) return null; return { type: "command", command: c.command, until, ...(until === "contains" ? { contains: clip(c.contains, 200) } : {}) }; }
+    if (c.type === "url") { if (typeof c.url !== "string" || !/^https?:\/\/[^\s]+$/i.test(c.url) || c.url.length > 2000) return null; const until = c.until === "contains" ? "contains" : "ok"; if (until === "contains" && !(typeof c.contains === "string" && c.contains)) return null; return { type: "url", url: c.url, until, ...(until === "contains" ? { contains: clip(c.contains, 200) } : {}) }; }
+    return null;
+  }
+  const checksCache = new Map(); // deviceId -> { at, list }
+  async function checksFor(deviceId) {
+    const hit = checksCache.get(deviceId); if (hit && Date.now() - hit.at < 8000) return hit.list;
+    const q = await db.collection("homeWatches").where("deviceId", "==", deviceId).where("status", "==", "active").get();
+    const list = q.docs.map((d) => ({ id: d.id, check: d.data().check, everyS: d.data().everyS, until: d.data().until })).slice(0, 10);
+    checksCache.set(deviceId, { at: Date.now(), list }); return list;
+  }
+  async function emitFor(runId, ev) { // an event on a run that is not running right now
+    const ref = db.collection("homeRuns").doc(runId); const d = await ref.get(); if (!d.exists) return;
+    const n = (d.data().eventCount || 0) + 1;
+    await db.collection("homeEvents").doc(`${runId}_${n}`).set({ ownerUid: d.data().ownerUid, runId, n, at: Date.now(), ...ev }); await ref.update({ eventCount: n });
+  }
+  // the wait is over (the thing finished, changed, failed or ran out of time): the task carries on from where it paused
+  async function resolveWatch(wid, status, detail) {
+    const wref = db.collection("homeWatches").doc(wid);
+    const w = await db.runTransaction(async (tx) => { const d = await tx.get(wref); if (!d.exists || d.data().status !== "active") return null; tx.update(wref, { status: "done", result: status, detail: clip(detail, 300), finishedAt: Date.now() }); return d.data(); });
+    if (!w) return false;
+    checksCache.delete(w.deviceId);
+    const mins = Math.max(1, Math.round((Date.now() - (w.createdAt || Date.now())) / 60000));
+    const text = status === "met" ? `The wait is over after about ${mins} minute(s): ${clip(detail, 300) || "it finished"}.` : status === "error" ? `The wait could not be done: ${clip(detail, 300)}` : `Gave up waiting after about ${mins} minute(s). Last check: ${clip(detail, 300) || "nothing new"}.`;
+    const rref = db.collection("homeRuns").doc(w.runId); const rd = await rref.get();
+    if (!rd.exists || rd.data().status !== "waiting" || rd.data().watchId !== wid) return true;
+    await emitFor(w.runId, { type: "watch_done", id: wid, result: status === "met" ? "met" : status === "error" ? "error" : "timeout" });
+    await rref.update({ status: "queued", watchResult: text, note: "" });
+    let queued = false;
+    if (enqueueTask) { try { await enqueueTask({ runId: w.runId }); queued = true; } catch (e) { logger.warn("could not queue the resumed task", e.message); } }
+    if (!queued) await runChat(w.runId, {});
+    return true;
+  }
+  // a task that is waiting is stopped: finish it properly so the conversation stays valid
+  async function stopWaiting(runId, run) {
+    if (run.watchId) { const w = await db.collection("homeWatches").doc(run.watchId).get(); if (w.exists && w.data().status === "active") { await w.ref.update({ status: "cancelled", finishedAt: Date.now() }); checksCache.delete(w.data().deviceId); } }
+    let messages = []; try { messages = JSON.parse(run.msgs); } catch (e) { messages = []; }
+    if (run.pendingToolId) messages.push({ role: "tool", tool_call_id: run.pendingToolId, content: "Stopped by the owner while waiting." });
+    await emitFor(runId, { type: "done", status: "stopped", text: "Stopped.", messages: clipMsgs(messages.slice(run.baseLen)) });
+    await db.collection("homeRuns").doc(runId).update({ status: "stopped", text: "Stopped.", finishedAt: Date.now(), msgs: "", note: "", pendingToolId: "", watchId: "" });
+  }
   // ---- triggers: a routine that runs because something happened (a file appeared, the computer came back, a link was called) ----
   const TRIGGER_KINDS = ["file", "online", "hook"];
   async function fireTrigger(rid, routine, context) {
@@ -716,6 +764,10 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     let planOpen = false; let sincePlan = 0; const tokens = { calls: 0, input: 0, cached: 0, output: 0 };
     let trail = []; try { trail = JSON.parse(run.trail || "[]"); } catch (e) { trail = []; }
     let messages = JSON.parse(run.msgs); let n = run.eventCount || 0; let step = run.step || 0;
+    if (run.pendingToolId) { // coming back from a wait
+      messages.push({ role: "tool", tool_call_id: run.pendingToolId, content: String(run.watchResult || "The wait ended.") });
+      await ref.update({ pendingToolId: "", watchId: "", watchResult: "" });
+    }
     const emit = async (ev) => { n++; await db.collection("homeEvents").doc(`${runId}_${n}`).set({ ownerUid: uid, runId, n, at: Date.now(), ...ev }); await ref.update({ eventCount: n }); };
     const finish = async (status, text) => {
       await emit({ type: "done", status, text: clip(text, 6000), messages: clipMsgs(messages.slice(run.baseLen)) });
@@ -759,6 +811,21 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
             if (steps.length) await emit({ type: "plan", steps });
             messages.push({ role: "tool", tool_call_id: c.id, content: "Plan updated." });
             continue;
+          }
+          if (name === "wait_for") {
+            const hint = String(args.device || "").toLowerCase();
+            const wd = devs.find((d) => d.id === hint || d.name.toLowerCase() === hint) || (devs.filter((d) => d.online).length === 1 ? devs.find((d) => d.online) : null);
+            const check = validateWatch(args.check);
+            if (!wd || !check) { messages.push({ role: "tool", tool_call_id: c.id, content: !wd ? "Error: say which computer (its name)." : "Error: the check is not valid. Use process_exit (name or pid), file (path), command (command, until) or url." }); continue; }
+            const num2 = (v, lo, hi, d) => (typeof v === "number" && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+            const note = clip(args.summary || args.note || "something to finish", 120);
+            const wref = db.collection("homeWatches").doc();
+            await wref.set({ ownerUid: uid, runId, deviceId: wd.id, check, everyS: Math.round(num2(args.every_s, 5, 300, 15)), until: Date.now() + Math.round(num2(args.max_minutes, 1, 480, 60)) * 60000, status: "active", note, createdAt: Date.now() });
+            checksCache.delete(wd.id);
+            for (const c2 of calls.slice(calls.indexOf(c) + 1)) messages.push({ role: "tool", tool_call_id: c2.id, content: "Not run: you asked to wait first. Ask again after the wait if you still need it." });
+            await emit({ type: "watch", id: wref.id, note, deviceName: wd.name });
+            await ref.update({ status: "waiting", pendingToolId: c.id, watchId: wref.id, step: step + 1, msgs: JSON.stringify(compact(messages)), trail: JSON.stringify(trail.slice(-40)), note: `Waiting: ${note}` });
+            return;
           }
           if (name === "need_you") {
             const hint = String(args.device || "").toLowerCase();
@@ -822,6 +889,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
       await Promise.all(old.docs.map((d) => d.ref.delete()));
       try { const oldF = await db.collection("homeFrames").where("seq", "<=", now - 3600000).limit(50).get(); await Promise.all(oldF.docs.map((d) => d.ref.delete())); const oldI = await db.collection("homeInputs").where("at", "<=", now - 600000).limit(50).get(); await Promise.all(oldI.docs.map((d) => d.ref.delete())); } catch (e) { /* tidy-up only */ }
       try { const oldC = await db.collection("homeVisionCache").where("at", "<=", now - 2 * 86400000).limit(100).get(); await Promise.all(oldC.docs.map((d) => d.ref.delete())); } catch (e) { /* tidy-up only */ }
+      try { const lapsed = await db.collection("homeWatches").where("status", "==", "active").where("until", "<=", now).limit(10).get(); for (const d of lapsed.docs) await resolveWatch(d.id, "timeout", "the computer did not report back (it may be off or disconnected)"); const oldW = await db.collection("homeWatches").where("finishedAt", "<=", now - 2 * 86400000).limit(50).get(); await Promise.all(oldW.docs.map((d) => d.ref.delete())); } catch (e) { logger.warn("watch tidy-up failed", e.message); }
       const oldAsks = await db.collection("homeApprovals").where("createdAt", "<=", now - 86400000).limit(100).get(); await Promise.all(oldAsks.docs.map((d) => d.ref.delete()));
       const oldRuns = await db.collection("homeRuns").where("createdAt", "<=", now - 3 * 86400000).limit(100).get();
       await Promise.all(oldRuns.docs.filter((d) => d.data().kind === "chat").map((d) => d.ref.delete()));
@@ -1099,8 +1167,9 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
               const gap = Date.now() - (snap.data().lastSeen || 0); const wasAway = gap > 15 * 60000 && snap.data().lastSeen;
               await ref.set({ lastSeen: Date.now(), platform: clip(body.platform, 40), hostname: clip(body.hostname, 80), agentVersion: clip(body.version, 20), locked: !!(body.state && body.state.locked), caps: { shell: !!(body.caps && body.caps.shell), gui: !!(body.caps && body.caps.gui) } }, { merge: true });
               let watches = []; try { watches = await watchesFor(ref.id); } catch (e) { /* optional */ }
+              let checks = []; try { checks = await checksFor(ref.id); } catch (e) { /* optional */ }
               if (wasAway) { try { const rq = await db.collection("homeRoutines").where("deviceId", "==", ref.id).get(); for (const rd of rq.docs) if (rd.data().trigger && rd.data().trigger.kind === "online") await fireTrigger(rd.id, rd.data(), `The computer "${snap.data().name}" just came back online after ${Math.round(gap / 60000)} minutes away.`); } catch (e) { logger.warn("online trigger failed", e.message); } }
-              if (body.noJob) return res.status(200).json({ job: null, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "fallback", localVisionModel: snap.data().localVisionModel || "" } }); // a heartbeat while a long job is running
+              if (body.noJob) return res.status(200).json({ job: null, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "fallback", localVisionModel: snap.data().localVisionModel || "", checks } }); // a heartbeat while a long job is running
               const q = await db.collection("homeJobs").where("deviceId", "==", ref.id).where("status", "==", "pending").limit(10).get();
               const docs = q.docs.sort((a, b) => (a.data().createdAt || 0) - (b.data().createdAt || 0));
               for (const d of docs) {
@@ -1112,9 +1181,9 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
                   tx.update(d.ref, { status: "running", startedAt: Date.now(), ...hide });
                   return before;
                 });
-                if (claimed) return res.status(200).json({ job: { id: d.id, type: claimed.type, args: claimed.args }, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "fallback", localVisionModel: snap.data().localVisionModel || "" } });
+                if (claimed) return res.status(200).json({ job: { id: d.id, type: claimed.type, args: claimed.args }, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "fallback", localVisionModel: snap.data().localVisionModel || "", checks } });
               }
-              return res.status(200).json({ job: null, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "fallback", localVisionModel: snap.data().localVisionModel || "" } });
+              return res.status(200).json({ job: null, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "fallback", localVisionModel: snap.data().localVisionModel || "", checks } });
             }
             if (action === "agent_frame") {
               const kind = LIVE_KINDS.includes(body.kind) ? body.kind : "";
@@ -1136,6 +1205,13 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
                 ops = rows.map((r) => r.op); await Promise.all(rows.map((r) => r.ref.delete().catch(() => {}))); // taken, and what was typed is not kept
               }
               return res.status(200).json({ live: true, ops });
+            }
+            if (action === "agent_watch_result") { // the computer saw what it was waiting for (or gave up)
+              const wd = await db.collection("homeWatches").doc(String(body.id || "x")).get();
+              if (!wd.exists || wd.data().deviceId !== ref.id) return res.status(404).json({ error: "No such wait." });
+              const status = ["met", "timeout", "error"].includes(body.status) ? body.status : "timeout";
+              await resolveWatch(wd.id, status, clip(body.detail, 300));
+              return res.status(200).json({ ok: true });
             }
             if (action === "agent_event") {
               const rref = db.collection("homeRoutines").doc(String(body.watchId || "x")); const rd = await rref.get();
@@ -1400,13 +1476,14 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
           if (action === "run_stop") {
             const ref = db.collection("homeRuns").doc(String(body.id || "x")); const snap = await ref.get();
             if (!snap.exists || snap.data().ownerUid !== uid) return res.status(404).json({ error: "No such task." });
+            if (snap.data().status === "waiting") { await stopWaiting(ref.id, snap.data()); return res.status(200).json({ ok: true }); }
             await ref.update({ stop: true });
             return res.status(200).json({ ok: true });
           }
           if (action === "run_stop_all") {
             const q = await db.collection("homeRuns").where("ownerUid", "==", uid).get();
-            const live = q.docs.filter((d) => ["queued", "running"].includes(d.data().status));
-            await Promise.all(live.map((d) => d.ref.update({ stop: true })));
+            const live = q.docs.filter((d) => ["queued", "running", "waiting"].includes(d.data().status));
+            await Promise.all(live.map((d) => (d.data().status === "waiting" ? stopWaiting(d.id, d.data()) : d.ref.update({ stop: true }))));
             const jq = await db.collection("homeJobs").where("ownerUid", "==", uid).get();
             await Promise.all(jq.docs.filter((d) => ["pending", "running"].includes(d.data().status)).map((d) => d.ref.update({ status: "cancelled", finishedAt: Date.now() })));
             return res.status(200).json({ ok: true, stopped: live.length });
@@ -1414,14 +1491,14 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
           if (action === "run_say") {
             const ref = db.collection("homeRuns").doc(String(body.id || "x")); const snap = await ref.get();
             if (!snap.exists || snap.data().ownerUid !== uid) return res.status(404).json({ error: "No such task." });
-            if (!["queued", "running"].includes(snap.data().status)) return res.status(409).json({ error: "That task has already finished." });
+            if (!["queued", "running", "waiting"].includes(snap.data().status)) return res.status(409).json({ error: "That task has already finished." });
             const text = clip(body.text, 1000).trim(); if (!text) return res.status(400).json({ error: "Say something first." });
             await ref.update({ steer: [...(snap.data().steer || []), text].slice(-5) });
             return res.status(200).json({ ok: true });
           }
           if (action === "run_active") {
             const q = await db.collection("homeRuns").where("ownerUid", "==", uid).get();
-            return res.status(200).json({ runs: q.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => r.kind === "chat" && ["queued", "running"].includes(r.status)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 10).map((r) => ({ id: r.id, name: r.name, status: r.status, note: r.note || "", startedAt: r.startedAt || r.createdAt, chatId: r.chatId || "", eventCount: r.eventCount || 0 })) });
+            return res.status(200).json({ runs: q.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => r.kind === "chat" && ["queued", "running", "waiting"].includes(r.status)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 10).map((r) => ({ id: r.id, name: r.name, status: r.status, note: r.note || "", startedAt: r.startedAt || r.createdAt, chatId: r.chatId || "", eventCount: r.eventCount || 0 })) });
           }
           if (action === "task_start") {
             const prompt = clip(body.prompt, 4000).trim();
@@ -1721,7 +1798,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     ? onSchedule({ schedule: "every 1 minutes", timeoutSeconds: 60, memory: "256MiB", maxInstances: 1 }, async () => { await remindersTick(); })
     : null;
 
-  return { homeApi, homeScheduler, homeReminderTick, runTaskWorker, _test: { setLiveWait: (n) => { liveWaitMs = n; }, trimOld, recordUsage, googleAccessFor, setAskPoll: (n) => { askPollMs = n; }, learnSkill, findSkills, allSkills, remindersTick, serverTool, runChat, runAdhoc, schedulerTick, runTask, notify, vapid, validateJob, cleanMessages, hash, TOOLS, JOB_TYPES } };
+  return { homeApi, homeScheduler, homeReminderTick, runTaskWorker, _test: { validateWatch, resolveWatch, setLiveWait: (n) => { liveWaitMs = n; }, trimOld, recordUsage, googleAccessFor, setAskPoll: (n) => { askPollMs = n; }, learnSkill, findSkills, allSkills, remindersTick, serverTool, runChat, runAdhoc, schedulerTick, runTask, notify, vapid, validateJob, cleanMessages, hash, TOOLS, JOB_TYPES } };
 }
 
 module.exports = { create };

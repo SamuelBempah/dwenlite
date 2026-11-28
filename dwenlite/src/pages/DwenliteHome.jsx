@@ -12,6 +12,7 @@ import ChatsPanel from '../components/home/ChatsPanel';
 import { sleep, keepWorking } from '../lib/homeTimer';
 import { startWake, wakeSupported } from '../lib/homeWake';
 import BrowserView from '../components/home/BrowserView';
+import WatchCard from '../components/home/WatchCard';
 import ImageCard from '../components/home/ImageCard';
 import ActionGroup from '../components/home/ActionGroup';
 import { actionHasFile } from '../components/home/ActionCard';
@@ -538,12 +539,15 @@ export default function DwenliteHome() {
         runRef.current.after = Math.max(runRef.current.after, ev.n);
         if (ev.type === 'text') add({ id: uid(), type: 'ai', content: ev.text, typing: false });
         else if (ev.type === 'plan') setItems((p) => { const last = [...p].reverse().find((i) => i.type === 'plan'); if (last && !last.steps.every((x) => x.status === 'done')) return p.map((i) => (i.id === last.id ? { ...i, steps: ev.steps } : i)); return [...p, { id: uid(), type: 'plan', steps: ev.steps }]; });
+        else if (ev.type === 'watch') add({ id: `watch_${ev.id}`, type: 'watch', note: ev.note, deviceName: ev.deviceName, state: 'waiting' });
+        else if (ev.type === 'watch_done') setItems((p) => p.map((i) => (i.id === `watch_${ev.id}` ? { ...i, state: ev.result } : i)));
         else if (ev.type === 'image') add({ id: ev.id, type: 'image', image: ev.image, caption: ev.caption, deviceName: ev.deviceName });
         else if (ev.type === 'ask') add({ id: `ask_${ev.id}`, askId: ev.id, type: 'ask', question: ev.question, answer: 'waiting', handoff: !!ev.handoff, deviceId: ev.deviceId, deviceName: ev.deviceName });
         else if (ev.type === 'ask_done') setItems((p) => p.map((i) => (i.id === `ask_${ev.id}` ? { ...i, answer: ev.answer } : i)));
         else if (ev.type === 'tool_start') { if (ev.name === 'browser' && ev.deviceId) setBrowserDev({ id: ev.deviceId, name: ev.deviceName }); actionsThisTurn.current += 1; add({ id: ev.id, type: 'action', tool: ev.name, args: ev.args, deviceName: ev.deviceName, deviceId: ev.deviceId, status: 'running' }); if (stealsFor(ev.name, ev.args)) awayFrom.current = ev.deviceId; }
         else if (ev.type === 'tool_end') { const fm = /\[file:([\w-]+):(\d+):(\d+)\]/.exec(ev.output || ''); setItems((p) => p.map((i) => (i.id === ev.id ? { ...i, status: ev.status, output: ev.output, ...(fm && i.tool === 'send_file' ? { fileMeta: { jobId: fm[1], total: Number(fm[2]), size: Number(fm[3]), name: String((i.args && i.args.path) || 'file').split(/[\\/]/).pop() } } : {}) } : i))); }
         else if (ev.type === 'done') {
+          setItems((p) => p.map((i) => (i.type === 'watch' && i.state === 'waiting' ? { ...i, state: 'timeout' } : i)));
           (ev.messages || []).forEach((m) => convo.current.push(m));
           finalText = ev.status === 'done' ? ev.text : '';
           if (ev.status === 'done') setItems((p) => p.map((i) => (i.type === 'plan' && i.steps.some((x) => x.status !== 'done') ? { ...i, steps: i.steps.map((x) => ({ ...x, status: 'done' })) } : i)));
@@ -758,6 +762,7 @@ export default function DwenliteHome() {
               <ChatAnswer content={plainText(m.content)} typing={m.typing} live={m.live} />
             </Appear>
           );
+          if (m.type === 'watch') return <div key={m.id} className="max-w-[96%] sm:max-w-[85%]"><WatchCard item={m} /></div>;
           if (m.type === 'image') return <ImageCard key={m.id} item={m} />;
           if (m.type === 'ask') return <div key={m.id} className="max-w-[96%] sm:max-w-[85%]"><AskCard item={m} /></div>;
           if (m.type === 'plan') return pinnedPlan && pinnedPlan.id === m.id ? null : <div key={m.id} className="max-w-[96%] sm:max-w-[85%]"><PlanCard steps={m.steps} /></div>;
@@ -773,7 +778,7 @@ export default function DwenliteHome() {
           <motion.div key="live" initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={spring} style={{ overflow: 'hidden' }} className="border-t border-violet-500/20 bg-violet-500/10 px-3">
             <div className="flex items-center gap-2.5 py-2">
               <DwenLogo size={26} working />
-              <div className="min-w-0 flex-1"><p className="truncate text-sm text-violet-100">{live.stopping ? 'Stopping...' : isMobile ? 'Working on it...' : plainText(live.note) || 'Working on it...'}</p><p className="text-[11px] text-violet-300/70"><span className="sm:hidden">{Math.floor((Date.now() - live.startedAt) / 60000)}:{String(Math.floor(((Date.now() - live.startedAt) % 60000) / 1000)).padStart(2, '0')}</span><span className="hidden sm:inline">Running in the cloud · {Math.floor((Date.now() - live.startedAt) / 60000)}:{String(Math.floor(((Date.now() - live.startedAt) % 60000) / 1000)).padStart(2, '0')} · you can type to tell it something new</span></p></div>
+              <div className="min-w-0 flex-1"><p className="truncate text-sm text-violet-100">{live.stopping ? 'Stopping...' : isMobile ? (String(live.note || '').startsWith('Waiting') ? 'Waiting for it to finish...' : 'Working on it...') : plainText(live.note) || 'Working on it...'}</p><p className="text-[11px] text-violet-300/70"><span className="sm:hidden">{Math.floor((Date.now() - live.startedAt) / 60000)}:{String(Math.floor(((Date.now() - live.startedAt) % 60000) / 1000)).padStart(2, '0')}</span><span className="hidden sm:inline">Running in the cloud · {Math.floor((Date.now() - live.startedAt) / 60000)}:{String(Math.floor(((Date.now() - live.startedAt) % 60000) / 1000)).padStart(2, '0')} · you can type to tell it something new</span></p></div>
               {browserDev && <Tap onClick={() => setShowBrowser(true)} aria-label="Watch the browser" className="flex shrink-0 items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-700"><Globe size={13} /> Browser</Tap>}
               <Tap onClick={stopNow} disabled={live.stopping} aria-label="Stop the task" className="shrink-0 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold hover:bg-red-500 disabled:opacity-50">Stop</Tap>
             </div>

@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.15.0';
+export const VERSION = '2.16.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1276,6 +1276,37 @@ export async function ollamaSee({ b64, prompt, model, base = OLLAMA(), fetchFn =
 }
 const LOCAL_PROMPT = 'You are the eyes of an AI that operates a computer. Describe this screenshot concisely: the active window or app, the visible text that matters, any errors (verbatim) and what is clickable or typeable that is relevant to the instruction. For every control you mention that can be clicked, give its centre on a 0-1000 grid as: label @ x,y (x across, y down). Do not invent controls that are not visible.';
 
+// Waiting for slow things (a download, an install, a build): checked here, on this computer, so nothing is held up in the cloud.
+// evalWatch looks once and says whether what we are waiting for has happened. st is the memory between looks.
+export async function evalWatch(check, st, d) {
+  const tail = (t, n = 160) => String(t || '').replace(/\s+/g, ' ').trim().slice(-n);
+  if (check.type === 'file') {
+    const f = d.stat(check.path); const name = path.basename(check.path);
+    if (!f) { st.same = 0; st.lastSize = undefined; return { met: false, detail: `${name} is not there yet` }; }
+    const size = f.size >= 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${f.size} bytes`;
+    if (check.until === 'exists') return { met: true, detail: `${name} is there (${size})` };
+    if (check.until === 'changes') { const sig = `${f.size}:${f.mtimeMs}`; if (st.first === undefined) { st.first = sig; return { met: false, detail: `${name} is ${size}, watching for a change` }; } return { met: sig !== st.first, detail: `${name} is now ${size}` }; }
+    if (st.lastSize === f.size && f.size > 0) st.same = (st.same || 0) + 1; else st.same = 0; st.lastSize = f.size; // stable: not growing for three looks in a row
+    return { met: st.same >= 2, detail: `${name} is ${size}${st.same >= 1 ? ' and has stopped growing' : ' and still growing'}` };
+  }
+  if (check.type === 'process_exit') { const alive = await d.alive(check); return { met: !alive, detail: `${check.name || 'process ' + check.pid} ${alive ? 'is still running' : 'has finished'}` }; }
+  if (check.type === 'command') {
+    const r = await d.exec(check.command); const out = String(r.out || '');
+    if (check.until === 'success') return { met: r.code === 0, detail: tail(out) || (r.code === 0 ? 'it worked' : `not yet (exit code ${r.code})`) };
+    if (check.until === 'contains') return { met: out.toLowerCase().includes(String(check.contains).toLowerCase()), detail: tail(out) };
+    const sig = out.trim();
+    if (check.until === 'changes') { if (st.first === undefined) { st.first = sig; return { met: false, detail: tail(out) || 'watching for a change' }; } return { met: sig !== st.first, detail: tail(out) }; }
+    if (st.last === sig && sig !== '') st.same = (st.same || 0) + 1; else st.same = 0; st.last = sig; // stable
+    return { met: st.same >= 2, detail: tail(out) };
+  }
+  if (check.type === 'url') {
+    const r = await d.http(check.url);
+    if (check.until === 'contains') return { met: r.ok && String(r.text).toLowerCase().includes(String(check.contains).toLowerCase()), detail: r.ok ? 'the page answered' : `no answer yet (${r.status || 'not reachable'})` };
+    return { met: r.ok, detail: r.ok ? 'it answers' : `no answer yet (${r.status || 'not reachable'})` };
+  }
+  return { met: false, detail: 'unknown check' };
+}
+
 // Watching a folder: the first look only remembers what is there; later looks report files that were not there before.
 export function globMatch(pattern, name) {
   const p = String(pattern || '').trim().toLowerCase(); if (!p) return true;
@@ -1481,6 +1512,40 @@ export function createAgent(opts) {
       if (!retry) throw e;
       try { return await localSee(args, { needModel: false }); } // last resort: whatever this computer can read (at least the text on the screen)
       catch (e2) { throw new Error(`${e.message} (and on this computer: ${(localErr || e2).message})`); }
+    }
+  }
+  // ---- things we were asked to wait for ----
+  const waits = new Map(); // id -> { check, everyS, until, st, last, busy, reported }
+  const waitDeps = {
+    stat: (p) => { try { const f = safePath(root, presetFolder(p), extraRoots); const st = fs.statSync(f); return st.isFile() ? { size: st.size, mtimeMs: st.mtimeMs } : null; } catch (e) { if (/outside the folders/i.test(e.message)) throw e; return null; } },
+    alive: async (c) => {
+      if (c.pid) { try { process.kill(c.pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
+      try { if (IS_WIN) { const o = (await run('tasklist', ['/FI', `IMAGENAME eq ${c.name}*`, '/NH'], { timeout: 10000 })).stdout; return o.toLowerCase().includes(String(c.name).toLowerCase().slice(0, 10)) && !/no tasks/i.test(o); } await run('pgrep', ['-f', c.name], { timeout: 8000 }); return true; } catch { return false; }
+    },
+    exec: async (command) => {
+      const why = dangerousCommand(command); if (why) throw new Error(`Blocked for safety: this looks like ${why}.`);
+      try { const r = IS_WIN ? await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { timeout: 25000 }) : await run('/bin/sh', ['-c', command], { timeout: 25000 }); return { code: 0, out: r.stdout + r.stderr }; }
+      catch (e) { return { code: typeof e.code === 'number' ? e.code : 1, out: String(e.stdout || '') + String(e.stderr || '') }; }
+    },
+    http: async (url) => { try { const r = await fetch(url, { signal: AbortSignal.timeout(12000), redirect: 'follow' }); const text = (await r.text()).slice(0, 200000); return { ok: r.status < 400, status: r.status, text }; } catch { return { ok: false, status: 0, text: '' }; } },
+  };
+  function syncWaits(list) {
+    const ids = new Set((list || []).map((w) => w.id));
+    for (const w of list || []) if (!waits.has(w.id)) waits.set(w.id, { check: w.check, everyS: Math.max(5, Number(w.everyS) || 15), until: Number(w.until) || 0, st: {}, last: 0, busy: false, reported: false });
+    for (const id of [...waits.keys()]) if (!ids.has(id)) waits.delete(id);
+  }
+  async function runWaits() {
+    for (const [id, w] of waits) {
+      if (w.busy || w.reported || Date.now() - w.last < w.everyS * 1000) continue;
+      w.busy = true; w.last = Date.now();
+      try {
+        let res;
+        if (w.check.type === 'command' && !opts.shell) res = { error: 'Commands are switched off on this computer.' };
+        else { try { res = await evalWatch(w.check, w.st, waitDeps); } catch (e) { res = { error: e.message }; } }
+        let status = ''; let detail = res.detail || '';
+        if (res.error) { status = 'error'; detail = res.error; } else if (res.met) status = 'met'; else if (w.until && Date.now() > w.until) status = 'timeout';
+        if (status) { try { await api('agent_watch_result', { id, status, detail }); w.reported = true; log(`wait ${id}: ${status} - ${clip(detail, 120)}`); } catch (e) { if (e.status === 404) w.reported = true; } }
+      } finally { w.busy = false; }
     }
   }
   const watchSeen = new Map(); let lastWatchCheck = 0;
@@ -2103,6 +2168,7 @@ Start-Process $u`;
     // while a long job runs the main loop is busy, so a separate heartbeat keeps this computer shown as online (and live views working)
     const pollBody = (extra) => ({ platform: process.platform, hostname: os.hostname(), version: VERSION, caps: { shell: opts.shell, gui: opts.gui }, state: { locked: state.locked, busy: state.busy > 0 }, ...extra });
     let hbBusy = false;
+    const waitTimer = setInterval(() => { runWaits().catch(() => {}); }, 2000); waitTimer.unref && waitTimer.unref();
     const hb = setInterval(async () => {
       if (!state.busy || hbBusy || stop.stopped) return; hbBusy = true;
       try { const r = await api('agent_poll', pollBody({ noJob: true })); state.lastOk = Date.now(); applyConfig(r.config); } catch (e) { if (e.fatal) stop.stopped = true; } finally { hbBusy = false; }
@@ -2132,7 +2198,7 @@ Start-Process $u`;
       }
       await sleep(state.fast ? 450 : opts.interval);
     }
-    } finally { clearInterval(hb); }
+    } finally { clearInterval(hb); clearInterval(waitTimer); }
   }
   function applyConfig(config) {
     {
@@ -2144,6 +2210,7 @@ Start-Process $u`;
         cloudLive = new Set(Array.isArray(config && config.live) ? config.live.filter((k) => k === 'browser' || k === 'screen') : []);
         if (config && config.liveKey) { localKeys.set(String(config.liveKey), Date.now() + 20 * 60000); for (const [k, e] of localKeys) if (e < Date.now()) localKeys.delete(k); }
         for (const k of cloudLive) ensureStream(k);
+        if (config && Array.isArray(config.checks)) syncWaits(config.checks);
         if (config && Array.isArray(config.watches) && config.watches.length) scanWatches(config.watches).catch(() => {});
       }
     }
