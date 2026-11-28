@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import { Sheet, Spinner } from './motion';
 import { homeCall } from '../../lib/homeClient';
 
-const EVERY = [[60, 'Every hour'], [120, 'Every 2 hours'], [180, 'Every 3 hours'], [360, 'Every 6 hours'], [720, 'Twice a day']];
+const EVERY = [[1, 'Every minute'], [2, 'Every 2 minutes'], [5, 'Every 5 minutes'], [10, 'Every 10 minutes'], [15, 'Every 15 minutes'], [30, 'Every 30 minutes'], [60, 'Every hour'], [120, 'Every 2 hours'], [180, 'Every 3 hours'], [360, 'Every 6 hours'], [720, 'Twice a day']];
 const KIND = { day: 'Its day', talk: 'Wants to talk', wish: 'A wish', note: 'A note' };
 const when = (t) => new Date(t).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 
