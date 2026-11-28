@@ -356,6 +356,7 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
     if (!dev) { const on = devs.filter((d) => d.online); dev = on.length === 1 ? on[0] : null; }
     if (!dev) return "No single device could be chosen. The routine needs a device picked.";
     if (!dev.online) return `${dev.name} is offline, so this could not run.`;
+    if (free && name === "browser") settingsRef(uid).set({ freeView: { deviceId: dev.id, name: dev.name, at: Date.now() } }, { merge: true }).catch(() => {}); // so the page can open the live browser view
     const type = name === "run_shell" ? "shell" : name;
     const clean = { ...args }; delete clean.device; delete clean.summary; delete clean.show;
     const jobArgs = validateJob(type, clean);
@@ -1788,7 +1789,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             const byDay = (r) => r.docs.map((d) => d.data()).sort((a, b) => String(b.day).localeCompare(String(a.day))).slice(0, 14);
             return res.status(200).json({ days: byDay(q), vision: byDay(vq) });
           }
-          if (action === "autonomy_get") { const st = await getSettings(uid); const { lastRun, day, count, pushDay, pushCount, busyUntil, ...a } = normAutonomy(st.autonomy); return res.status(200).json({ ...a, lastRun, busy: Date.now() < busyUntil }); }
+          if (action === "autonomy_get") { const st = await getSettings(uid); const { lastRun, day, count, pushDay, pushCount, busyUntil, ...a } = normAutonomy(st.autonomy); const fv = st.freeView; return res.status(200).json({ ...a, lastRun, busy: Date.now() < busyUntil, view: Date.now() < busyUntil && fv && Date.now() - fv.at < 180000 ? { id: fv.deviceId, name: fv.name } : null }); }
           if (action === "autonomy_set") { const cur = normAutonomy((await getSettings(uid)).autonomy); const n = normAutonomy({ ...cur, ...(body.settings || {}) }); await settingsRef(uid).set({ autonomy: { ...n, lastRun: n.on && !cur.on ? Date.now() : cur.lastRun, day: cur.day, count: cur.count, pushDay: cur.pushDay, pushCount: cur.pushCount } }, { merge: true }); return res.status(200).json({ ok: true }); }
           if (action === "autonomy_run") { const out = await freeTime(uid, { force: true, deadlineMs: 200000 }); return res.status(200).json(out); }
           if (action === "journal_list") { const q = await db.collection("homeJournal").where("ownerUid", "==", uid).get(); return res.status(200).json({ entries: q.docs.map((d) => ({ id: d.id, ...d.data(), ownerUid: undefined })).sort((x, y) => y.at - x.at).slice(0, 60) }); }

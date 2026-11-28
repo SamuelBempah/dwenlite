@@ -151,16 +151,21 @@ export default function DwenliteHome() {
   devicesRef.current = devices;
   modeRef.current = mode;
 
-  const sendChecked = useRef(false); const [free, setFree] = useState({ on: false, busy: false }); const [tasks, setTasks] = useState([]); const [target, setTarget] = useState(null); const sideRuns = useRef(new Set()); const convoUserId = useRef(null); const sayWait = useRef([]);
+  const sendChecked = useRef(false); const [free, setFree] = useState({ on: false, busy: false }); const autoOpened = useRef(false); const [tasks, setTasks] = useState([]); const [target, setTarget] = useState(null); const sideRuns = useRef(new Set()); const convoUserId = useRef(null); const sayWait = useRef([]);
   useEffect(() => { try { const d = sessionStorage.getItem('dw_draft'); if (d) { sessionStorage.removeItem('dw_draft'); setInput(d); } } catch { /* nothing to restore */ } }, []);
   // Free time: show at the top when it is switched on, and more strongly while it is having its turn
   useEffect(() => {
     if (gate !== 'ok') return undefined;
     let stop = false;
-    const look = () => homeCall('autonomy_get').then((a) => { if (!stop) setFree({ on: !!a.on, busy: !!a.busy }); }).catch(() => {});
-    look(); const t = setInterval(look, 15000);
+    const look = () => homeCall('autonomy_get').then((a) => {
+      if (stop) return;
+      setFree({ on: !!a.on, busy: !!a.busy });
+      if (!a.busy) autoOpened.current = false;
+      else if (a.view && !autoOpened.current) { autoOpened.current = true; setBrowserDev({ id: a.view.id, name: a.view.name }); setShowBrowser(true); } // it started using the browser: show it live, once per turn
+    }).catch(() => {});
+    look(); const t = setInterval(look, free.busy ? 5000 : 15000);
     return () => { stop = true; clearInterval(t); };
-  }, [gate, panel]);
+  }, [gate, panel, free.busy]);
   const add = (item) => setItems((p) => [...p, item]);
   useEffect(() => { itemsRef.current = items; }, [items]);
   const patch = useCallback((id, p) => setItems((prev) => prev.map((i) => (i.id === id ? { ...i, ...p } : i))), []);
