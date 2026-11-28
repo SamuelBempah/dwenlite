@@ -180,7 +180,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
   const OWN_VISION_URL = defineString("OWN_VISION_URL", { default: "none" }); // the address of the vision gateway, like https://my-pc.tailnet.ts.net
   const OWN_VISION_KEY = defineString("OWN_VISION_KEY", { default: "none" }); // the gateway's secret
   const OWN_VISION_MODEL = defineString("OWN_VISION_MODEL", { default: "qwen2.5vl:3b" });
-  const VISION_ORDER = defineString("VISION_ORDER", { default: "openrouter,groq" }); // paid Qwen first, then Groq as a free backup (set to just openrouter for no backup); "own" is our own server if one is set up
+  const VISION_ORDER = defineString("VISION_ORDER", { default: "own,groq" }); // our own Qwen first (on the vision laptop), then Groq as the backup. Other names that work: openrouter (paid Qwen), gemini, huggingface
 
   const real = (v) => { const t = String(v == null ? "" : v).trim(); return t && t.toLowerCase() !== "none" ? t : ""; }; // "none" means not set (it stops the deploy from asking)
   const visionKeys = () => ({ groq: real(GROQ_API_KEY.value()), openrouter: real(OPENROUTER_API_KEY.value()), gemini: real(GEMINI_API_KEY.value()), huggingface: real(HF_TOKEN.value()), own: real(OWN_VISION_URL.value()) && real(OWN_VISION_KEY.value()) ? real(OWN_VISION_KEY.value()) : "" });
@@ -250,7 +250,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     if (!ownHealth.ok) { const e = new Error("our own image model is not reachable right now"); e.status = 503; throw e; }
     if (ownBusy >= 2) { const e = new Error("our own image model is busy"); e.status = 429; e.skipCooldown = true; throw e; }
     ownBusy++;
-    try { return await openAiStyle({ ...a, name: "own", url: `${base}/v1/chat/completions`, key: OWN_VISION_KEY.value(), models: [OWN_VISION_MODEL.value()], timeout: 100000 }); }
+    try { return await openAiStyle({ ...a, name: "own", url: `${base}/v1/chat/completions`, key: OWN_VISION_KEY.value(), models: [OWN_VISION_MODEL.value()], timeout: 75000, maxTokens: Math.min(a.maxTokens || 400, 400) }); }
     finally { ownBusy--; }
   }
   const VISION_CALLS = {
