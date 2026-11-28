@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.18.0';
+export const VERSION = '2.19.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1276,6 +1276,17 @@ export async function ollamaSee({ b64, prompt, model, base = OLLAMA(), fetchFn =
 }
 const LOCAL_PROMPT = 'You are the eyes of an AI that operates a computer. Describe this screenshot concisely: the active window or app, the visible text that matters, any errors (verbatim) and what is clickable or typeable that is relevant to the instruction. For every control you mention that can be clicked, give its centre on a 0-1000 grid as: label @ x,y (x across, y down). Do not invent controls that are not visible.';
 
+// Taking a picture of one window: if the window is not there under that name, show the whole screen instead of failing; if the grab hiccups, try once more.
+export async function grabWithFallback(grab, app, pause = (ms) => new Promise((r) => setTimeout(r, ms))) {
+  try { return { r: await grab(app), note: '' }; }
+  catch (e1) {
+    const why = String(e1.stderr || e1.message);
+    if (app && /Could not find a window|only '.*' window is the Dwenlite/i.test(why)) return { r: await grab(''), note: `[There is no window called "${String(app).slice(0, 60)}" right now, so this is the whole screen.]` };
+    if (/Could not find a window/i.test(why)) throw e1;
+    await pause(800); return { r: await grab(app), note: '' };
+  }
+}
+
 // Waiting for slow things (a download, an install, a build): checked here, on this computer, so nothing is held up in the cloud.
 // evalWatch looks once and says whether what we are waiting for has happened. st is the memory between looks.
 export async function evalWatch(check, st, d) {
@@ -2046,10 +2057,11 @@ Start-Process $u`;
     async screenshot(a) {
       needGui();
       const out = path.join(os.tmpdir(), `dwenlite-shot-${Date.now()}.${IS_WIN || IS_MAC ? 'jpg' : 'png'}`);
-      let shotTitle = ''; let offX = 0; let offY = 0; let screenW; let screenH; let pointsW; let pointsH; let file = out;
+      let notFoundNote = ''; let shotTitle = ''; let offX = 0; let offY = 0; let screenW; let screenH; let pointsW; let pointsH; let file = out;
       try {
         if (IS_WIN) {
-          const r = await ps(psFile('shot', PS_SHOT), ['-Out', out, '-MaxW', '1024', '-App', a.app ? String(a.app) : '']);
+          const grab = (app) => ps(psFile('shot', PS_SHOT), ['-Out', out, '-MaxW', '1024', ...(app ? ['-App', String(app)] : [])]); // (an empty text would be lost on the way to PowerShell, so the app is only passed when there is one)
+          const got = await grabWithFallback(grab, a.app); const r = got.r; notFoundNote = got.note;
           const [dims, ttl] = r.stdout.trim().split('|'); [screenW, screenH, offX, offY] = dims.split('x').map(Number); shotTitle = (ttl || '').trim();
         } else if (IS_MAC) {
           await run('screencapture', ['-x', '-t', 'jpg', out]);
@@ -2067,7 +2079,9 @@ Start-Process $u`;
           if (conv && screenW > 1024) { const small = out.replace(/\.png$/, '-s.jpg'); await run(conv[0], [out, '-resize', '1024x', '-quality', '60', small]); file = small; }
         }
       } catch (e) {
-        throw new Error('Screenshot failed: ' + (e.stderr || e.message).toString().trim().slice(0, 400));
+        const why = (e.stderr || e.message).toString().trim();
+        if (IS_WIN && (state.locked || /handle is invalid|Access is denied|Win32Exception|not supported/i.test(why))) throw new Error('The computer\'s screen is locked or switched off, so there is nothing to look at. Unlock it, or work in programs in the background with app_ui.');
+        throw new Error('Screenshot failed: ' + why.slice(0, 400));
       }
       const buf = fs.readFileSync(file);
       const sz = imageSize(buf) || { w: screenW, h: screenH };
@@ -2079,7 +2093,8 @@ Start-Process $u`;
         const r = await see({ image: buf.toString('base64'), mime: buf[0] === 0xff ? 'image/jpeg' : 'image/png', look: a.look, width: sz.w, height: sz.h });
         text = r.text;
       } catch (e) { text = `(The screenshot was taken but could not be read by the image model: ${e.message})`; }
-      if (a.app && shotTitle) text = `[Captured window: "${shotTitle}"]\n${text}`;
+      if (a.app && shotTitle && !notFoundNote) text = `[Captured window: "${shotTitle}"]\n${text}`;
+      if (notFoundNote) text = `${notFoundNote}\n${text}`;
       return { text, image: buf.length < 520000 ? buf.toString('base64') : '' };
     },
     async click(a) {
