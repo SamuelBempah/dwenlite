@@ -490,7 +490,7 @@ export default function DwenliteHome() {
     let v; try { const r = await fetch(`/version.json?t=${Date.now()}`, { cache: 'no-store' }); if (!r.ok) return false; v = await r.json(); } catch { return false; }
     if (!v || !v.id) return false;
     if (typeof __BUILD_ID__ !== 'undefined' && v.id !== __BUILD_ID__) {
-      add({ id: uid(), type: 'info', text: 'A newer version of Dwenlite is ready. I am updating now and will be right back.' });
+      add({ id: uid(), type: 'ai', content: 'A newer version of Dwenlite is ready. I am updating now and will be right back with your message.', typing: false });
       try { sessionStorage.setItem('dw_draft', text); } catch { /* the message is just not kept */ }
       await saveNow();
       try { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map((g) => g.unregister())); const ks = await caches.keys(); await Promise.all(ks.map((k) => caches.delete(k))); } catch { /* reload anyway */ }
@@ -501,14 +501,14 @@ export default function DwenliteHome() {
       const old = ((await homeCall('device_list')).devices || []).filter((d) => d.online && v.helper && cmp(d.agentVersion, v.helper) < 0);
       if (!old.length) return false;
       const note = uid();
-      add({ id: note, type: 'info', text: `The Dwenlite helper on ${old.map((d) => d.name || d.hostname || 'your computer').join(', ')} is out of date. I am updating it now, this takes under a minute.` });
+      add({ id: note, type: 'ai', typing: false, content: `The Dwenlite helper on ${old.map((d) => d.name || d.hostname || 'your computer').join(', ')} is out of date. I am updating it now, this takes under a minute.` });
       await Promise.all(old.map((d) => homeCall('device_update_helper', { id: d.id }).catch(() => null)));
       for (let i = 0; i < 30; i++) {
         await sleep(2500);
         let now; try { now = (await homeCall('device_list')).devices || []; } catch { continue; }
-        if (old.every((d) => { const n = now.find((x) => x.id === d.id); return n && n.online && cmp(n.agentVersion, v.helper) >= 0; })) { patch(note, { text: 'The helper is updated.' }); loadDevices(); return false; }
+        if (old.every((d) => { const n = now.find((x) => x.id === d.id); return n && n.online && cmp(n.agentVersion, v.helper) >= 0; })) { patch(note, { content: 'The helper is updated. Carrying on with your message.' }); loadDevices(); return false; }
       }
-      patch(note, { text: 'The helper is still updating. I will carry on, it will finish in the background.' });
+      patch(note, { content: 'The helper is still updating. I will carry on, it will finish in the background.' });
     } catch { /* never block a message on this */ }
     return false;
   }
