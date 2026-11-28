@@ -70,12 +70,12 @@ export default function AdminUsage() {
       {homeVision.length > 0 && (
         <section className="mb-8 rounded-2xl border border-white/10 bg-slate-900/60 p-4">
           <h2 className="text-lg font-bold">Image reading</h2>
-          <p className="mt-1 text-xs text-slate-400">Pictures read by the image models. The dollar figure is only what this would cost on a paid model (about $0.10 per million input tokens and $0.42 per million output tokens); pictures read on your own laptop cost nothing.</p>
+          <p className="mt-1 text-xs text-slate-400">Which model read each picture. Pictures read on your own laptop cost nothing. Pictures answered from a saved copy (the same picture asked twice) are not counted.</p>
           <ul className="mt-3 space-y-1.5">
             {homeVision.slice(0, 7).map((d) => (
               <li key={d.day} className="flex flex-wrap items-baseline justify-between gap-x-3 rounded-xl bg-slate-800/60 px-3 py-2 text-sm">
                 <span className="font-semibold">{shortDay(d.day)}</span>
-                <span className="text-xs text-slate-300">{fmt(d.calls)} pictures · about ${((d.input / 1e6) * 0.1 + (d.output / 1e6) * 0.42).toFixed(3)}</span>
+                <span className="text-xs text-slate-300">{[['own', 'Your laptop'], ['groq', 'Groq'], ['openrouter', 'OpenRouter'], ['gemini', 'Gemini'], ['huggingface', 'Hugging Face']].filter(([k]) => d[`by_${k}`]).map(([k, n]) => `${n} ${d[`by_${k}`]}`).join(' · ') || `${fmt(d.calls)} pictures`}</span>
               </li>
             ))}
           </ul>

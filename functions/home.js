@@ -264,7 +264,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
     huggingface: (a) => openAiStyle({ ...a, name: "huggingface", url: "https://router.huggingface.co/v1/chat/completions", key: HF_TOKEN.value(), models: [HF_VISION_MODEL.value()] }),
   };
 
-  async function vision({ b64, mime, mode, instruction, lang, width, height }) {
+  async function vision({ b64, mime, mode, instruction, lang, width, height, meta }) {
     const keys = visionKeys();
     if (!hasVision()) { const e = new Error("Image reading is not available right now."); e.code = "no_vision"; logger.error("no image model is configured: add OPENROUTER_API_KEY to functions/.env"); throw e; }
     mime = mime || "image/jpeg";
@@ -278,7 +278,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
       try { const c = await db.collection("homeVisionCache").doc(cacheKey).get(); if (c.exists && Date.now() - (c.data().at || 0) < 86400000) text = String(c.data().text || ""); } catch (e) { /* the cache is a bonus */ }
     }
     const fails = [];
-    const usage = { calls: 0, input: 0, output: 0 };
+    const usage = { calls: 0, input: 0, output: 0, by: "" };
     if (!text) {
       const day = new Date().toISOString().slice(0, 10);
       const order = VISION_ORDER.value().split(",").map((x) => x.trim().toLowerCase()).filter((x) => VISION_CALLS[x] && keys[x]);
@@ -293,7 +293,7 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
       for (const name of sorted) {
         try {
           text = await VISION_CALLS[name]({ prompt, mime, b64, maxTokens, onUsage: (n, u) => { usage.calls++; usage.input += Number(u && u.prompt_tokens) || 0; usage.output += Number(u && u.completion_tokens) || 0; } });
-          if (text) { delete cooldown[name]; break; }
+          if (text) { delete cooldown[name]; usage.by = name; if (meta) meta.by = name; logger.info(`picture read by ${name}`); break; }
         } catch (e) {
           const st = e.status;
           fails.push(`${name}: ${clip(e.message, 200)}`);
@@ -309,9 +309,9 @@ const DAILY = { chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30,
       seen.set(cacheKey, { text, at: Date.now() });
       if (seen.size > 30) seen.delete(seen.keys().next().value);
       db.collection("homeVisionCache").doc(cacheKey).set({ text: clip(text, 8000), at: Date.now() }).catch(() => {});
-      if (usage.calls) { // counts, for the daily cap and for the cost view (never the picture or the answer)
+      if (usage.calls || usage.by) { // counts, for the daily cap and for the cost view (never the picture or the answer)
         const ref = db.collection("homeUsage").doc(`vision_${day}`);
-        db.runTransaction(async (tx) => { const d = await tx.get(ref); const x = d.exists ? d.data() : {}; tx.set(ref, { day, kind: "vision", calls: (x.calls || 0) + usage.calls, input: (x.input || 0) + usage.input, output: (x.output || 0) + usage.output }); }).catch(() => {});
+        db.runTransaction(async (tx) => { const d = await tx.get(ref); const x = d.exists ? d.data() : {}; tx.set(ref, { ...x, day, kind: "vision", calls: (x.calls || 0) + usage.calls, input: (x.input || 0) + usage.input, output: (x.output || 0) + usage.output, ...(usage.by ? { [`by_${usage.by}`]: (x[`by_${usage.by}`] || 0) + 1 } : {}) }); }).catch(() => {});
       }
     }
     if (mode === "screen" && width && height) {
