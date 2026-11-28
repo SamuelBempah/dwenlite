@@ -684,7 +684,8 @@ export default function DwenliteHome() {
 
   useEffect(() => { if (!busy) return undefined; return keepWorking(); }, [busy]);
   // when the page comes back into view, catch up at once
-  const pinnedPlan = busy ? [...items].reverse().find((i) => i.type === 'plan') : null;
+  const lastPlan = busy ? [...items].reverse().find((i) => i.type === 'plan') : null;
+  const pinnedPlan = lastPlan && lastPlan.steps.some((x) => x.status !== 'done') && !(live && live.stopping) ? lastPlan : null; // gone once every step is done, or when stopped
   // "Hey Dwen": listens while this page is open and nothing else is going on
   useEffect(() => {
     if (!wakeOn || gate !== 'ok' || busy || listening || speaking || !wakeSupported()) return undefined;
@@ -836,7 +837,7 @@ export default function DwenliteHome() {
           if (m.type === 'watch') return <div key={m.id} className="max-w-[96%] sm:max-w-[85%]"><WatchCard item={m} /></div>;
           if (m.type === 'image') return <ImageCard key={m.id} item={m} />;
           if (m.type === 'ask') return <div key={m.id} className="max-w-[96%] sm:max-w-[85%]"><AskCard item={m} /></div>;
-          if (m.type === 'plan') return pinnedPlan && pinnedPlan.id === m.id ? null : <div key={m.id} className="max-w-[96%] sm:max-w-[85%]"><PlanCard steps={m.steps} /></div>;
+          if (m.type === 'plan') return null; // a plan shows only while it is being worked on, pinned above the message box
           if (m.type === 'action' && m.tool === 'browser') return null; // the browser's inner workings are never shown; the Browser button shows the real thing
           if (m.type === 'action') return <div key={m.id} className="max-w-[96%] sm:max-w-[85%]"><ActionCard item={m} onUndo={undoAction} onDownload={downloadFile} /></div>;
           return <p key={m.id} className="text-center text-xs italic text-slate-500">{plainText(m.text)}</p>;
