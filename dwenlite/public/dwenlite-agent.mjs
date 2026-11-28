@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.14.0';
+export const VERSION = '2.15.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -285,6 +285,46 @@ while ($true) {
   $out.Flush()
   Start-Sleep -Milliseconds 4
 }
+`;
+
+// Opens a program without taking over the screen: the window is placed behind everything else (or small, or minimised) and the owner's own window gets the focus back.
+const PS_OPEN = `param([string]$Target,[string]$ArgText,[string]$Mode,[int]$WaitSec)
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public class DwenFocus { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); }
+"@
+${PS_DPI}
+${PS_FIND}
+$prev=[DwenFocus]::GetForegroundWindow()
+$before=@{}; foreach ($w in (Get-Wins)) { $before[[string]$w.H]=1 }
+$p=$null
+try {
+  if ($ArgText) { $p=Start-Process -FilePath $Target -ArgumentList $ArgText -WindowStyle Minimized -PassThru -ErrorAction Stop } else { $p=Start-Process -FilePath $Target -WindowStyle Minimized -PassThru -ErrorAction Stop }
+} catch {
+  try { if ($ArgText) { $p=Start-Process -FilePath $Target -ArgumentList $ArgText -PassThru -ErrorAction Stop } else { $p=Start-Process -FilePath $Target -PassThru -ErrorAction Stop } } catch { Write-Error "Could not start $Target : $($_.Exception.Message)"; exit 4 }
+}
+$win=$null
+for ($i=0; $i -lt ($WaitSec*5) -and -not $win; $i++) {
+  Start-Sleep -Milliseconds 200
+  $win = Get-Wins | Where-Object { -not $before.ContainsKey([string]$_.H) -and -not (Is-Mine $_) } | Select-Object -First 1
+}
+if (-not $win) { Write-Output "Started $Target, but no window has appeared yet. If it needs one, check with list_windows in a moment."; exit 0 }
+$h=$win.H
+if ($Mode -eq 'minimized') {
+  [DwenNative]::ShowWindow($h,7) | Out-Null
+} elseif ($Mode -eq 'small') {
+  [DwenNative]::ShowWindow($h,4) | Out-Null
+  Add-Type -AssemblyName System.Windows.Forms
+  $b=[System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  $w=[Math]::Min(820,[int]($b.Width*0.55)); $ht=[Math]::Min(540,[int]($b.Height*0.55))
+  [DwenNative]::SetWindowPos($h,[IntPtr]1,($b.Right-$w-20),($b.Bottom-$ht-20),$w,$ht,0x10) | Out-Null
+} else {
+  if ([DwenNative]::IsIconic($h)) { [DwenNative]::ShowWindow($h,4) | Out-Null }
+  [DwenNative]::SetWindowPos($h,[IntPtr]1,0,0,0,0,0x13) | Out-Null
+}
+Start-Sleep -Milliseconds 150
+if ($prev -ne [IntPtr]::Zero -and $prev -ne $h) { [DwenNative]::SetForegroundWindow($prev) | Out-Null }
+Write-Output ("Opened '{0}' ({1}) {2}. Use app='{3}' with the screen tools; it stays out of the owner's way." -f $win.Title,$win.Proc,$(if ($Mode -eq 'minimized') {'minimised'} elseif ($Mode -eq 'small') {'as a small window in the corner'} else {'behind the other windows'}),$win.Title)
 `;
 
 const PS_SHOT = `param([string]$Out,[int]$MaxW,[string]$App)
@@ -1805,6 +1845,16 @@ export function createAgent(opts) {
       else if (IS_MAC) await go('open', open ? [f] : ['-R', f]);
       else await go('xdg-open', [open ? f : path.dirname(f)]);
       return open ? `Opened ${path.basename(f)} on the computer.` : `Showing ${path.basename(f)} in its folder on the computer.`;
+    },
+    async open_app(a) { // start a program quietly: behind everything else, small, or minimised
+      needShell();
+      const target = String(a.target || '').trim(); const argText = String(a.args || '').trim(); const mode = ['background', 'small', 'minimized'].includes(a.mode) ? a.mode : 'background';
+      if (!target || target.length > 300 || /[\r\n]/.test(target + argText)) throw new Error('Say which program to open.');
+      const why = dangerousCommand(`${target} ${argText}`); if (why) throw new Error(`Blocked for safety: this looks like ${why}.`);
+      if (IS_WIN) { const r = await ps(psFile('open', PS_OPEN), ['-Target', target, ...(argText ? ['-ArgText', argText] : []), '-Mode', mode, '-WaitSec', '20']); return r.stdout.trim(); }
+      if (IS_MAC) { await run('open', ['-g', ...(mode === 'minimized' ? ['-j'] : []), ...(/^[\w .-]+$/.test(target) && !target.includes('/') ? ['-a', target] : [target]), ...(argText ? ['--args', ...argText.split(/\s+/)] : [])], { timeout: 20000 }); return `Opened ${target} in the background.`; }
+      const child = spawn(target, argText ? argText.split(/\s+/) : [], { detached: true, stdio: 'ignore' }); child.on('error', () => {}); child.unref(); await sleep(500);
+      return `Started ${target}.`;
     },
     async clipboard(a) {
       needShell();
