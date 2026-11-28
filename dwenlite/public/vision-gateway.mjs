@@ -122,13 +122,15 @@ export function createServer(cfg, deps) {
         const release = await turn();
         try {
           const t0 = Date.now();
+          console.log(`${new Date().toISOString()} picture received (${Math.round(size / 1024)} KB), preparing it...`);
           const payload = await toOllama(body, cfg, deps); const prepared = Date.now() - t0;
+          console.log(`${new Date().toISOString()} prepared in ${prepared}ms, asking the model...`);
           const r = await fetch(`${cfg.ollama}/api/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(180000) });
           const j = await r.json().catch(() => ({}));
           if (!r.ok) { console.log(`${new Date().toISOString()} the model answered ${r.status}`); return send(r.status === 404 ? 503 : 502, { error: 'The model did not answer.' }); }
           console.log(`${new Date().toISOString()} picture read in ${Math.round((Date.now() - t0) / 1000)}s (prepared in ${prepared}ms, ${j.prompt_eval_count || 0} in / ${j.eval_count || 0} out tokens, ${queue.length} waiting)`); // never the picture or the answer
           send(200, toOpenAi(j, cfg.model));
-        } catch { send(502, { error: 'The model did not answer.' }); } finally { release(); }
+        } catch (e) { console.log(`${new Date().toISOString()} failed: ${String((e && e.message) || e).slice(0, 200)}`); send(502, { error: 'The model did not answer.' }); } finally { release(); }
         return;
       }
       send(404, { error: 'No.' });

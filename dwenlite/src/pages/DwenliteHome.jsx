@@ -12,6 +12,7 @@ import ChatsPanel from '../components/home/ChatsPanel';
 import { sleep, keepWorking } from '../lib/homeTimer';
 import { startWake, wakeSupported } from '../lib/homeWake';
 import BrowserView from '../components/home/BrowserView';
+import ReadingCard from '../components/home/ReadingCard';
 import WatchCard from '../components/home/WatchCard';
 import ImageCard from '../components/home/ImageCard';
 import ActionGroup from '../components/home/ActionGroup';
@@ -481,21 +482,23 @@ export default function DwenliteHome() {
     setBusy(true);
     const modeLabel = (IMAGE_MODES.find((m) => m.id === imageMode) || IMAGE_MODES[0]).label.toLowerCase();
     const analysis = [];
+    const userId = uid();
+    add({ id: userId, type: 'user', text: t, thumbs: imgs.map((i) => i.url), analysis }); // the picture shows first
     for (let i = 0; i < imgs.length; i++) {
-      const note = uid();
-      add({ id: note, type: 'info', text: `Reading image ${i + 1} of ${imgs.length}...` });
+      const note = uid(); const t0 = Date.now();
+      add({ id: note, type: 'reading', state: 'working', startedAt: t0, n: i + 1, total: imgs.length });
       try {
         const r = await imageToText(imgs[i].file, { mode: imageMode, instruction: t });
         analysis.push(r.text);
-        patch(note, { text: `Image ${i + 1} read (${r.via}).` });
+        patch(note, { state: 'done', took: Date.now() - t0 });
       } catch (e) {
         analysis.push(`[Could not read this image: ${e.message}]`);
-        patch(note, { text: `Could not read image ${i + 1}: ${e.message}` });
+        patch(note, { state: 'error', took: Date.now() - t0, message: /overloaded|busy|try again/i.test(e.message || '') ? e.message : 'I could not read that picture.' });
       }
     }
+    patch(userId, { analysis });
     const content = (t || 'Please look at the attached image(s) and tell me what matters.')
       + analysis.map((a, i) => `\n\n[Image ${i + 1}, ${modeLabel}, as read by the image model:\n${a}\n]`).join('');
-    add({ id: uid(), type: 'user', text: t, thumbs: imgs.map((i) => i.url), analysis });
     const notes = pendingNotes.current.splice(0).join('\n');
     const full = notes ? `${notes}\n\n${content}` : content;
     convo.current.push({ role: 'user', content: full });
@@ -759,6 +762,7 @@ export default function DwenliteHome() {
               <ChatAnswer content={plainText(m.content)} typing={m.typing} live={m.live} />
             </Appear>
           );
+          if (m.type === 'reading') return <div key={m.id} className="max-w-[96%] sm:max-w-[85%]"><ReadingCard item={m} /></div>;
           if (m.type === 'watch') return <div key={m.id} className="max-w-[96%] sm:max-w-[85%]"><WatchCard item={m} /></div>;
           if (m.type === 'image') return <ImageCard key={m.id} item={m} />;
           if (m.type === 'ask') return <div key={m.id} className="max-w-[96%] sm:max-w-[85%]"><AskCard item={m} /></div>;
