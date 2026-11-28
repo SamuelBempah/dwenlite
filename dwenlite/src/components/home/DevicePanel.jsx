@@ -1,12 +1,20 @@
 import { Fragment, useEffect, useState } from 'react';
-import { Activity, Monitor, Plus, Trash2, Copy, Download, X, Wifi, WifiOff, FolderOpen } from 'lucide-react';
+import { Activity, Monitor, Plus, Trash2, Copy, Check, Download, X, Wifi, WifiOff, FolderOpen } from 'lucide-react';
 import { HOME_URL, homeCall } from '../../lib/homeClient';
 import toast from 'react-hot-toast';
 import { Sheet, Tap } from './motion';
 import { sleep } from '../../lib/homeTimer';
 
 // Pair a computer: create it here, then run the small agent on that computer with the shown command.
-const winOneLine = (code) => `& ([scriptblock]::Create((irm ${window.location.origin}/get.ps1))) -Code ${code.slice(0, 4)}-${code.slice(4)}`;
+const winOneLine = () => `& ([scriptblock]::Create((irm ${window.location.origin}/get.ps1)))`; // it asks for the code
+const unixOneLine = () => `curl -fsSL ${window.location.origin}/install.sh | sh`; // it asks for the code
+
+// A small copy icon: tap it and the text is on the clipboard (the icon turns into a tick for a moment)
+function CopyIcon({ text, label = 'Copy' }) {
+  const [done, setDone] = useState(false);
+  const copy = async () => { try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); } catch { toast.error('Press and hold the text to copy it.'); } };
+  return <button type="button" onClick={copy} aria-label={label} title={label} className={`flex shrink-0 items-center justify-center rounded-lg p-2 transition-colors ${done ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-slate-200 hover:bg-white/20'}`}>{done ? <Check size={16} /> : <Copy size={16} />}</button>;
+}
 
 export default function DevicePanel({ devices, reload, onClose }) {
   const [name, setName] = useState('');
@@ -167,16 +175,20 @@ export default function DevicePanel({ devices, reload, onClose }) {
                 </>
               ) : (
                 <>
-                  <div className="rounded-xl bg-black/40 py-3 text-center"><p className="font-mono text-3xl font-bold tracking-[0.25em] text-white" data-testid="pair-code">{pair.code.slice(0, 4)}-{pair.code.slice(4)}</p><p className="mt-1 text-xs text-slate-400">Your code. It works once and runs out in {Math.max(1, Math.ceil((pair.until - now) / 60000))} min.</p></div>
+                  <div className="flex items-center gap-2 rounded-xl bg-black/40 px-3 py-3">
+                    <div className="min-w-0 flex-1 text-center"><p className="font-mono text-3xl font-bold tracking-[0.25em] text-white" data-testid="pair-code">{pair.code.slice(0, 4)}-{pair.code.slice(4)}</p><p className="mt-1 text-xs text-slate-400">Your code. It works once and runs out in {Math.max(1, Math.ceil((pair.until - now) / 60000))} min.</p></div>
+                    <CopyIcon text={`${pair.code.slice(0, 4)}-${pair.code.slice(4)}`} label="Copy the code" />
+                  </div>
                   {osPick === 'windows' && (
                     <>
                       <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3">
                         <ol className="list-decimal space-y-1.5 pl-5 text-xs text-slate-300">
+                          <li>Copy your code above with its copy icon.</li>
                           <li>On that computer, press the <b>Windows key</b>, type <b>PowerShell</b> and open it.</li>
-                          <li>Paste this one line and press Enter. It sets everything up and connects the computer. Nothing is downloaded to double-click, so Windows shows no warning.</li>
+                          <li>Copy the line below, paste it into PowerShell (right-click pastes) and press Enter.</li>
+                          <li>When it asks for the code, paste it and press Enter. That is all. Nothing is downloaded to double-click, so Windows shows no warning.</li>
                         </ol>
-                        <p className="mt-2 select-all break-all rounded-lg bg-black/50 p-2.5 font-mono text-[11px] text-slate-200" data-testid="win-command">{winOneLine(pair.code)}</p>
-                        <Tap onClick={async () => { try { await navigator.clipboard.writeText(winOneLine(pair.code)); toast.success('Copied'); } catch { toast.error('Press and hold the line to copy it.'); } }} className="mt-2 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold hover:bg-slate-700">Copy the line</Tap>
+                        <div className="mt-2 flex items-center gap-2 rounded-lg bg-black/50 p-2.5"><p className="min-w-0 flex-1 select-all break-all font-mono text-[11px] text-slate-200" data-testid="win-command">{winOneLine()}</p><CopyIcon text={winOneLine()} label="Copy the command" /></div>
                       </div>
                       <p className="text-xs text-slate-500">It runs quietly in the background, starts when you sign in, keeps itself up to date, and shows a small icon near the clock. Press Ctrl+Alt+D there to ask Dwenlite something from anywhere. To remove it later: Settings, Apps, Dwenlite.</p>
                       <details className="text-xs text-slate-400"><summary className="cursor-pointer text-slate-300">Prefer a normal installer?</summary>
@@ -188,10 +200,10 @@ export default function DevicePanel({ devices, reload, onClose }) {
                     <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3">
                       <ol className="list-decimal space-y-1.5 pl-5 text-xs text-slate-300">
                         <li>Open the <b>Terminal</b> on that {osPick === 'mac' ? 'Mac' : 'Linux computer'}.</li>
-                        <li>Paste this one line and press Enter. It installs for you only, starts when you log in, and keeps itself up to date. It needs Node.js 22 or newer.</li>
+                        <li>Copy the line below, paste it into the Terminal and press Enter. It installs for you only, starts when you log in, and keeps itself up to date. It needs Node.js 22 or newer.</li>
                       </ol>
-                      <p className="mt-2 select-all break-all rounded-lg bg-black/50 p-2.5 font-mono text-[11px] text-slate-200" data-testid="mac-linux-command">{`curl -fsSL ${window.location.origin}/install.sh | sh -s -- ${pair.code.slice(0, 4)}-${pair.code.slice(4)}`}</p>
-                      <Tap onClick={async () => { try { await navigator.clipboard.writeText(`curl -fsSL ${window.location.origin}/install.sh | sh -s -- ${pair.code.slice(0, 4)}-${pair.code.slice(4)}`); toast.success('Copied'); } catch { toast.error('Press and hold the line to copy it.'); } }} className="mt-2 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold hover:bg-slate-700">Copy the line</Tap>
+                      <div className="mt-2 flex items-center gap-2 rounded-lg bg-black/50 p-2.5"><p className="min-w-0 flex-1 select-all break-all font-mono text-[11px] text-slate-200" data-testid="mac-linux-command">{unixOneLine()}</p><CopyIcon text={unixOneLine()} label="Copy the command" /></div>
+                      <p className="mt-2 text-xs text-slate-400">When it asks for the code, paste it (the copy icon above copies it) and press Enter.</p>
                     </div>
                   )}
                 </>

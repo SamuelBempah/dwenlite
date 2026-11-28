@@ -10,4 +10,4 @@
 
 ## Installing from PowerShell (no exe, no SmartScreen warning)
 
-`public/get.ps1` is the same installer as a script: `& ([scriptblock]::Create((irm https://www.dwenlite.space/get.ps1))) -Code ABCD-EFGH`. It downloads the small scripts from `public/installer-files/` (copies of `run.ps1`, `tray.ps1`, `uninstall.ps1`, `launch.vbs`, `dwenlite.ico`: update both places when you change one), checks Node.js against its published checksum, and adds a Settings > Apps entry. `vercel.json` serves it as plain text.
+`public/get.ps1` is the same installer as a script: `& ([scriptblock]::Create((irm https://www.dwenlite.space/get.ps1)))` (it asks for the code; `-Code ABCD-EFGH` skips the question). It downloads the small scripts from `public/installer-files/` (copies of `run.ps1`, `tray.ps1`, `uninstall.ps1`, `launch.vbs`, `dwenlite.ico`: update both places when you change one), checks Node.js against its published checksum, and adds a Settings > Apps entry. `vercel.json` serves it as plain text.

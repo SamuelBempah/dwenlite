@@ -1,8 +1,8 @@
 # Dwenlite for Windows, installed from PowerShell. No download to double-click, no administrator needed.
 #
-#   & ([scriptblock]::Create((irm https://www.dwenlite.space/get.ps1))) -Code ABCD-EFGH
+#   & ([scriptblock]::Create((irm https://www.dwenlite.space/get.ps1)))
 #
-# (the code comes from Dwenlite Home > Add a computer). You can read every line of this file before running it:
+# It asks for the code from Dwenlite Home > Add a computer: paste it and press Enter. (To skip the question, add -Code ABCD-EFGH.) You can read every line of this file before running it:
 # open https://www.dwenlite.space/get.ps1 in a browser. It puts a private copy of Node.js, the helper and a few small scripts in
 # %LOCALAPPDATA%\Dwenlite, adds a Startup shortcut, and pairs this computer with your account.
 param(
