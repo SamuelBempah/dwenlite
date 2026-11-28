@@ -99,6 +99,9 @@ try {
   Write-Host 'Done. This computer is connected to your Dwenlite account.' -ForegroundColor Green
   Write-Host 'Dwenlite runs quietly in the background, starts when you sign in, and keeps itself up to date.'
   Write-Host "To remove it later, use Settings > Apps > Dwenlite."
+  Write-Host ''
+  Write-Host 'If Windows Security ever blocks an action (screenshots can look like a screen-capture tool to it), allow the Dwenlite folder.' -ForegroundColor Yellow
+  Write-Host 'Open PowerShell as administrator and run:   Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\Dwenlite"'
 } catch {
   Stop-Here $_.Exception.Message
 }

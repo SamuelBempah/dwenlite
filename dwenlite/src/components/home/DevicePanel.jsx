@@ -16,6 +16,26 @@ function CopyIcon({ text, label = 'Copy' }) {
   return <button type="button" onClick={copy} aria-label={label} title={label} className={`flex shrink-0 items-center justify-center rounded-lg p-2 transition-colors ${done ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-slate-200 hover:bg-white/20'}`}>{done ? <Check size={16} /> : <Copy size={16} />}</button>;
 }
 
+const AV_COMMAND = 'Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\\Dwenlite"';
+
+// Windows Security can mistake Dwenlite's screen tools for a screen-capture program. This says what to do about it.
+function AntivirusNote() {
+  return (
+    <details className="rounded-xl border border-amber-400/30 bg-amber-500/5 p-3 text-xs text-slate-300" data-testid="antivirus-note">
+      <summary className="cursor-pointer font-semibold text-amber-200">If your antivirus blocks something</summary>
+      <p className="mt-2">Windows Security can mistake Dwenlite's screen tools (screenshots especially) for a screen-capture program, and block them. You will see an action fail, or Windows Security show an alert. To allow Dwenlite:</p>
+      <ol className="mt-2 list-decimal space-y-1.5 pl-5">
+        <li>Press the Windows key, type <b>PowerShell</b>, right-click it and choose <b>Run as administrator</b>.</li>
+        <li>Paste this line and press Enter:
+          <span className="mt-1 flex items-center gap-2 rounded-lg bg-black/50 p-2"><span className="min-w-0 flex-1 select-all break-all font-mono text-[11px] text-slate-200">{AV_COMMAND}</span><CopyIcon text={AV_COMMAND} label="Copy the command" /></span>
+        </li>
+        <li>If something was already blocked: open <b>Windows Security</b>, then <b>Virus and threat protection</b>, then <b>Protection history</b>. Find the Dwenlite item and choose <b>Actions</b>, then <b>Allow on device</b>.</li>
+      </ol>
+      <p className="mt-2 text-slate-400">This tells Windows not to scan Dwenlite's own folder, so only do it if you trust this copy of Dwenlite.</p>
+    </details>
+  );
+}
+
 export default function DevicePanel({ devices, reload, onClose }) {
   const [name, setName] = useState('');
   const [shell, setShell] = useState(true);
@@ -143,6 +163,8 @@ export default function DevicePanel({ devices, reload, onClose }) {
           ))}
         </div>
 
+        {devices.some((d) => d.platform === 'win32') && <div className="mt-4"><AntivirusNote /></div>}
+
         <div className="mt-5 rounded-2xl border border-violet-500/30 bg-violet-500/5 p-4" data-testid="add-computer">
           <p className="mb-1 text-sm font-semibold">Add a computer</p>
           {!how && (
@@ -194,6 +216,7 @@ export default function DevicePanel({ devices, reload, onClose }) {
                       <details className="text-xs text-slate-400"><summary className="cursor-pointer text-slate-300">Prefer a normal installer?</summary>
                         <p className="mt-1.5"><a href="/Dwenlite-Setup.exe" download className="inline-flex items-center gap-1 font-semibold text-violet-300 underline"><Download size={13} /> Download Dwenlite for Windows</a>, open it, and type the code at the end. Windows may say "Windows protected your PC" because the app is new: tap <b>More info</b>, then <b>Run anyway</b>.</p>
                       </details>
+                      <AntivirusNote />
                     </>
                   )}
                   {osPick !== 'windows' && (

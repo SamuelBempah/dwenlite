@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.19.0';
+export const VERSION = '2.22.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -475,7 +475,9 @@ switch ($Action) {
   }
 }
 `;
-const psFile = (name, content) => { const f = path.join(os.tmpdir(), `dwenlite-${name}.ps1`); fs.writeFileSync(f, content); return f; };
+// The small PowerShell scripts live in one fixed folder inside Dwenlite's own folder (written only when they change), so one antivirus exclusion for that folder covers them.
+const psDir = () => { const d = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Dwenlite', 'scripts') : os.tmpdir(); try { fs.mkdirSync(d, { recursive: true }); return d; } catch { return os.tmpdir(); } };
+const psFile = (name, content) => { const f = path.join(psDir(), `dwenlite-${name}.ps1`); try { if (fs.readFileSync(f, 'utf8') === content) return f; } catch { /* not there yet */ } fs.writeFileSync(f, content); return f; };
 const ps = (file, args) => run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], { timeout: 30000 });
 
 // ----------------------------------------------------------------------------- web search from this computer (a home connection is not blocked the way a cloud server is)

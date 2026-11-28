@@ -43,7 +43,7 @@ export default function ActionCard({ item, onUndo, onDownload }) {
         <div className="min-w-0 flex-1">
           <p className="truncate text-slate-100">{label}</p>
           {item.status === 'running' && <p className="truncate text-xs text-slate-500">{String(item.note || '').startsWith('Waiting') ? 'Your computer is slow to respond. Is it on and connected?' : 'Working on it...'}</p>}
-          {item.status === 'error' && <p className="text-xs text-red-300">That did not work.</p>}
+          {item.status === 'error' && <p className="text-xs text-red-300">{/antivirus|windows security|malicious content/i.test(String(item.output || '')) ? 'Your antivirus blocked this. Open Your computers for how to allow Dwenlite.' : 'That did not work.'}</p>}
         </div>
         {undoId && onUndo && <Tap onClick={() => onUndo(item, undoId)} className="flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-amber-300 hover:text-amber-200"><Undo2 size={12} /> Undo</Tap>}
         {item.undone && <span className="text-xs text-slate-500">Undone</span>}
