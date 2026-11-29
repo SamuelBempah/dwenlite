@@ -229,6 +229,19 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
   async function xTidy() { // transfer files are kept for a day
     try { const [files] = await xBucket().getFiles({ prefix: "home-transfers/", maxResults: 300 }); const old = files.filter((f) => Date.parse((f.metadata && f.metadata.timeCreated) || "") < Date.now() - 86400000); await Promise.all(old.map((f) => f.delete().catch(() => {}))); } catch (e) { /* tidy-up only */ }
   }
+
+  // ---- which brain does the work, and how hard it tries: both change how fast the usage bar goes down ----
+  const MODELS = {
+    quick: { name: "Cogni Quick", engine: "deepseek-chat", under: "DeepSeek V3 (fast mode)", blurb: "Fast answers for simple jobs", mult: 0.6, maxTokens: 2000 },
+    standard: { name: "Cogni Standard", engine: "deepseek-chat", under: "DeepSeek V3", blurb: "A good balance for most things", mult: 1, maxTokens: 4000 },
+    deep: { name: "Cogni Deep", engine: "deepseek-reasoner", under: "DeepSeek Reasoner", blurb: "Thinks before it acts. Best for hard, many-step jobs", mult: 3, maxTokens: 8000 },
+  };
+  const EFFORTS = {
+    low: { name: "Low", blurb: "Quickest. Fewest steps and checks", mult: 0.7, hint: "EFFORT: LOW. Be quick. Use the fewest steps and tool calls that get the job done, skip optional checks, and keep answers short." },
+    medium: { name: "Medium", blurb: "Normal care", mult: 1, hint: "" },
+    high: { name: "High", blurb: "Checks its work and tries alternatives", mult: 1.8, hint: "EFFORT: HIGH. Work carefully. Plan first, double-check every important result, verify that actions really worked, and try another approach if something looks off before you answer." },
+  };
+  const pickModel = (id) => MODELS[id] ? id : "standard"; const pickEffort = (id) => EFFORTS[id] ? id : "medium";
   const web = require("./web").create({ axios, logger });
   const googleApi = require("./google").create({ axios });
   const hash = (t) => crypto.createHash("sha256").update(String(t)).digest("hex");
@@ -820,6 +833,7 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
     const snap = await ref.get();
     if (!snap.exists || snap.data().kind !== "chat" || !["queued", "running"].includes(snap.data().status)) return;
     const run = snap.data(); const uid = run.ownerUid; const started = Date.now();
+    let mcfg = MODELS[run.model] || MODELS.standard; const ecfg = EFFORTS[run.effort] || EFFORTS.medium; let ptsTotal = Number(run.points) || 0; let engine = mcfg.engine;
     await ref.update({ status: "running", startedAt: run.startedAt || started });
     const avAsked = new Set(); let planOpen = false; let sincePlan = 0; const tokens = { calls: 0, input: 0, cached: 0, output: 0 };
     let trail = []; try { trail = JSON.parse(run.trail || "[]"); } catch (e) { trail = []; }
@@ -830,7 +844,7 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
     }
     const emit = async (ev) => { n++; await db.collection("homeEvents").doc(`${runId}_${n}`).set({ ownerUid: uid, runId, n, at: Date.now(), ...ev }); await ref.update({ eventCount: n }); };
     const finish = async (status, text) => {
-      await emit({ type: "done", status, text: clip(text, 6000), messages: clipMsgs(messages.slice(run.baseLen)) });
+      await emit({ type: "done", status, text: clip(text, 6000), points: Math.round(ptsTotal), model: mcfg.name, effort: ecfg.name, messages: clipMsgs(messages.slice(run.baseLen)) });
       await ref.update({ status, text: clip(text, 4000), finishedAt: Date.now(), msgs: "", note: "" });
       if (run.quick) { try { const prompt = run.prompt || run.name; await db.collection("homeChats").doc().set({ ownerUid: uid, title: clip(prompt, 70), preview: clip(text, 150), search: clip(`${prompt} ${text}`, 6000).toLowerCase(), data: JSON.stringify({ v: 1, items: [{ id: "q1", type: "user", text: prompt }, { id: "q2", type: "ai", content: text }], convo: [{ role: "user", content: prompt }, { role: "assistant", content: text }] }), updatedAt: Date.now(), createdAt: Date.now() }); } catch (e) { /* optional */ } }
       if (status === "done" || status === "error") { await scoreSkills(run.skillIds, status === "done"); }
@@ -854,9 +868,13 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
           try { await enqueueTask({ runId, googleToken: ctx.googleToken || "" }); return; } catch (e) { await finish("error", "The task took too long and could not be continued."); return; }
         }
         trimOld(messages);
-        const r = await axios.post("https://api.deepseek.com/chat/completions", { model: "deepseek-chat", messages, tools, tool_choice: "auto", max_tokens: 4000, temperature: 0.3 }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: 150000 });
+        const ask = (eng) => axios.post("https://api.deepseek.com/chat/completions", { model: eng, messages, tools, tool_choice: "auto", max_tokens: Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 6000 : 0), ...(eng === "deepseek-reasoner" ? {} : { temperature: 0.3 }) }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: eng === "deepseek-reasoner" ? 280000 : 150000 });
+        let r;
+        try { r = await ask(engine); }
+        catch (e) { if (engine !== "deepseek-chat" && e.response && e.response.status >= 400 && e.response.status < 500 && e.response.status !== 402 && e.response.status !== 429) { engine = "deepseek-chat"; mcfg = { ...mcfg, name: `${mcfg.name} (standard mode)` }; logger.warn("deep model refused the request, using the standard one", e.response.status); r = await ask(engine); } else throw e; }
         const u = r.data.usage || {}; tokens.calls++; tokens.input += Number(u.prompt_tokens) || 0; tokens.cached += Number(u.prompt_cache_hit_tokens) || 0; tokens.output += Number(u.completion_tokens) || 0;
-        const pay = await charge(uid, await pointsFor({ input: u.prompt_tokens, cached: u.prompt_cache_hit_tokens, output: u.completion_tokens }), { coins: !!run.payCoins });
+        const stepPts = (await pointsFor({ input: u.prompt_tokens, cached: u.prompt_cache_hit_tokens, output: u.completion_tokens })) * mcfg.mult * ecfg.mult; ptsTotal += stepPts; await ref.update({ points: ptsTotal }).catch(() => {});
+        const pay = await charge(uid, stepPts, { coins: !!run.payCoins });
         if (!pay.ok) { await finish("done", "I have used up your allowance for now, so I am stopping here. It refills in a few hours, or you can keep going with G coins."); return; }
         const msg = r.data.choices[0].message || {};
         const calls = (msg.tool_calls || []).slice(0, 6);
@@ -1669,9 +1687,10 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             let projectId = ""; if (body.projectId) { const pd = await db.collection("homeProjects").doc(String(body.projectId)).get(); if (pd.exists && pd.data().ownerUid === uid) projectId = pd.id; }
             const maxMinutes = Math.min(240, Math.max(0, Math.floor(Number(body.maxMinutes) || 0)));
             const { system, skillIds } = await buildSystemPrompt(uid, { tz, projectId, query: messages[messages.length - 1].content });
-            const msgs = [{ role: "system", content: system }, ...messages];
+            const modelId = pickModel(body.model); const effortId = pickEffort(body.effort);
+            const msgs = [{ role: "system", content: system + (EFFORTS[effortId].hint ? `\n\n${EFFORTS[effortId].hint}` : "") }, ...messages];
             const ref = db.collection("homeRuns").doc();
-            await ref.set({ ownerUid: uid, kind: "chat", name: clip(messages[messages.length - 1].content, 60), chatId: clip(body.chatId, 40), payCoins, status: "queued", text: "", createdAt: Date.now(), finishedAt: 0, eventCount: 0, step: 0, maxSteps: Math.min(500, Math.max(3, Number(body.maxSteps) || 300)), baseLen: msgs.length, msgs: JSON.stringify(compact(msgs)), stop: false, steer: [], note: "", lastPoll: Date.now(), tz, projectId, maxMinutes, skillIds });
+            await ref.set({ ownerUid: uid, kind: "chat", name: clip(messages[messages.length - 1].content, 60), chatId: clip(body.chatId, 40), model: modelId, effort: effortId, payCoins, status: "queued", text: "", createdAt: Date.now(), finishedAt: 0, eventCount: 0, step: 0, maxSteps: Math.min(500, Math.max(3, Number(body.maxSteps) || 300)), baseLen: msgs.length, msgs: JSON.stringify(compact(msgs)), stop: false, steer: [], note: "", lastPoll: Date.now(), tz, projectId, maxMinutes, skillIds });
             try { await enqueueTask({ runId: ref.id, googleToken: clip(body.googleToken, 2500) }); }
             catch (e) { logger.warn("cloud queue unavailable", e.message); await ref.update({ status: "error", text: "queue unavailable" }); return res.status(200).json({ fallback: true }); }
             return res.status(200).json({ runId: ref.id });
@@ -1913,6 +1932,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             const byDay = (r) => r.docs.map((d) => d.data()).sort((a, b) => String(b.day).localeCompare(String(a.day))).slice(0, 14);
             return res.status(200).json({ days: byDay(q), vision: byDay(vq) });
           }
+          if (action === "models_get") return res.status(200).json({ models: Object.entries(MODELS).map(([id, m]) => ({ id, name: m.name, under: m.under, blurb: m.blurb, mult: m.mult })), efforts: Object.entries(EFFORTS).map(([id, e]) => ({ id, name: e.name, blurb: e.blurb, mult: e.mult })) });
           if (action === "usage_get") return res.status(200).json(await usageState(uid));
           if (action === "usage_set") { await settingsRef(uid).set({ autoCoins: body.autoCoins === true }, { merge: true }); return res.status(200).json({ ok: true }); }
           if (action === "autonomy_get") { const st = await getSettings(uid); const { lastRun, day, count, pushDay, pushCount, busyUntil, ...a } = normAutonomy(st.autonomy); const fv = st.freeView; return res.status(200).json({ ...a, lastRun, busy: Date.now() < busyUntil, view: Date.now() < busyUntil && fv && Date.now() - fv.at < 180000 ? { id: fv.deviceId, name: fv.name } : null }); }

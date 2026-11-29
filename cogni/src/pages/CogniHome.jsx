@@ -12,6 +12,7 @@ import PlanCard from '../components/home/PlanCard';
 import ActivityPanel from '../components/home/ActivityPanel';
 import FreeTimePanel from '../components/home/FreeTimePanel';
 import UsageBar from '../components/home/UsageBar';
+import ModelPicker, { ModelPill, useModelCatalog } from '../components/home/ModelPicker';
 import { useInstall } from '../lib/install';
 import RoutinesPanel from '../components/home/RoutinesPanel';
 import ChatsPanel from '../components/home/ChatsPanel';
@@ -167,7 +168,9 @@ export default function CogniHome() {
   devicesRef.current = devices;
   modeRef.current = mode;
 
-  const sendChecked = useRef(false); const [moreTop, setMoreTop] = useState(64); const inst = useInstall(); const [instHide, setInstHide] = useState(false); const [iosTip, setIosTip] = useState(false); const coinsOnce = useRef(false); const [free, setFree] = useState({ on: false, busy: false }); const autoOpened = useRef(false); const [tasks, setTasks] = useState([]); const [target, setTarget] = useState(null); const sideRuns = useRef(new Set()); const convoUserId = useRef(null); const sayWait = useRef([]);
+  const sendChecked = useRef(false); const modelCat = useModelCatalog(); const [pickOpen, setPickOpen] = useState(false); const [brain, setBrain] = useState(() => { try { return { model: localStorage.getItem('cogniModel') || 'standard', effort: localStorage.getItem('cogniEffort') || 'medium' }; } catch { return { model: 'standard', effort: 'medium' }; } });
+  const setBrainPick = (p) => setBrain((b) => { const n = { ...b, ...p }; try { localStorage.setItem('cogniModel', n.model); localStorage.setItem('cogniEffort', n.effort); } catch { /* optional */ } return n; });
+  const [moreTop, setMoreTop] = useState(64); const inst = useInstall(); const [instHide, setInstHide] = useState(false); const [iosTip, setIosTip] = useState(false); const coinsOnce = useRef(false); const [free, setFree] = useState({ on: false, busy: false }); const autoOpened = useRef(false); const [tasks, setTasks] = useState([]); const [target, setTarget] = useState(null); const sideRuns = useRef(new Set()); const convoUserId = useRef(null); const sayWait = useRef([]);
   useEffect(() => { try { const d = sessionStorage.getItem('dw_draft'); if (d) { sessionStorage.removeItem('dw_draft'); setInput(d); } } catch { /* nothing to restore */ } }, []);
   // Free time: show at the top when it is switched on, and more strongly while it is having its turn
   useEffect(() => {
@@ -590,7 +593,7 @@ export default function CogniHome() {
   async function startCloud() {
     try {
       await saveNow(); // so the conversation is kept even if the page closes now
-      const r = await homeCall('chat_send', { messages: convo.current, chatId: chatIdRef.current, maxSteps: MAX_STEPS, tz: myZone(), projectId: project ? project.id : undefined, maxMinutes: maxMinutes || undefined, googleToken: googleToken() || undefined, useCoins: coinsOnce.current || undefined });
+      const r = await homeCall('chat_send', { messages: convo.current, chatId: chatIdRef.current, maxSteps: MAX_STEPS, tz: myZone(), projectId: project ? project.id : undefined, maxMinutes: maxMinutes || undefined, googleToken: googleToken() || undefined, useCoins: coinsOnce.current || undefined, model: brain.model, effort: brain.effort });
       coinsOnce.current = false;
       if (r.fallback || !r.runId) { cloudDown.current = true; add({ id: uid(), type: 'info', text: 'Working from this page (the cloud helper is not available right now).' }); return false; }
       if (convoUserId.current) patch(convoUserId.current, { status: 'sent' });
@@ -619,7 +622,7 @@ export default function CogniHome() {
     const t = (textIn || input).trim(); if (!t) return; if (!textIn) setInput('');
     const id = existingId || uid(); if (existingId) patch(id, { status: 'sending', parallel: true, seq: 0 }); else add({ id, type: 'user', text: t, status: 'sending', parallel: true });
     try {
-      const r = await homeCall('chat_send', { messages: [{ role: 'user', content: t }], maxSteps: MAX_STEPS, tz: myZone(), projectId: project ? project.id : undefined, googleToken: googleToken() || undefined });
+      const r = await homeCall('chat_send', { messages: [{ role: 'user', content: t }], maxSteps: MAX_STEPS, tz: myZone(), projectId: project ? project.id : undefined, googleToken: googleToken() || undefined, model: brain.model, effort: brain.effort });
       if (r.fallback || !r.runId) throw new Error('I cannot start a second task right now.');
       patch(id, { status: 'sent' }); watchRun(r.runId, 0, { side: true, userId: id, name: t.slice(0, 40) });
     } catch (e) { patch(id, { status: 'failed' }); toast.error(e.message); }
@@ -652,6 +655,7 @@ export default function CogniHome() {
           if (!side) (ev.messages || []).forEach((m) => convo.current.push(m));
           finalText = ev.status === 'done' ? ev.text : '';
           if (ev.status === 'done') setItems((p) => p.map((i) => (i.type === 'plan' && i.steps.some((x) => x.status !== 'done') ? { ...i, steps: i.steps.map((x) => ({ ...x, status: 'done' })) } : i)));
+          if (ev.points != null && ev.status === 'done') add({ id: uid(), type: 'usage', text: `Used ${ev.points} usage points · ${ev.model || 'Cogni'}, ${ev.effort || 'Medium'} effort` });
           if (ev.status === 'stopped') add({ id: uid(), type: 'info', text: 'Stopped.' });
           if (ev.status === 'error') add({ id: uid(), type: 'info', text: ev.text || 'It ran into a problem.' });
         }
@@ -877,6 +881,7 @@ export default function CogniHome() {
               </div>
             </Appear>
           );
+          if (m.type === 'usage') return <p key={m.id} className="text-center text-[11px] text-slate-500">{m.text}</p>;
           if (m.type === 'limit') return (
             <div key={m.id} className="max-w-[96%] rounded-2xl rounded-bl-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-50 sm:max-w-[85%]">
               <p>{m.text}</p>
@@ -925,6 +930,7 @@ export default function CogniHome() {
 
       {/* composer */}
       <div className="border-t border-white/10 bg-slate-950/60 px-3 pb-3 pt-2 md:px-6">
+        <ModelPill cat={modelCat} model={brain.model} effort={brain.effort} onClick={() => setPickOpen(true)} />
         {tasks.length > 1 && (
           <div className="mb-2 flex gap-2 overflow-x-auto pb-1">
             {tasks.map((x) => (
@@ -984,6 +990,7 @@ export default function CogniHome() {
       {panel === 'today' && <TodayPanel key="today" project={project} onPickProject={(p) => { setProject(p); try { localStorage.setItem('dwenliteProject', JSON.stringify(p)); } catch { /* optional */ } }} onClose={() => setPanel(null)} />}
       {panel === 'chats' && <ChatsPanel key="chats" currentId={chatId} onOpen={openChat} onClose={() => setPanel(null)} />}
       {panel === 'routines' && <RoutinesPanel key="routines" devices={devices} draft={routineDraft} onClose={() => setPanel(null)} onRunHere={(p) => { setPanel(null); send(p); }} />}
+      {pickOpen && <ModelPicker cat={modelCat} model={brain.model} effort={brain.effort} unlimited={unlimited} onChange={setBrainPick} onClose={() => setPickOpen(false)} />}
       {panel === 'freetime' && <FreeTimePanel key="freetime" devices={devices} onFree={(p) => setFree((x) => ({ ...x, ...p }))} onClose={() => setPanel(null)} onTalk={(t) => { setPanel(null); setInput(`You said: "${t.slice(0, 200)}" Tell me more.`); }} />}
       {panel === 'activity' && <ActivityPanel key="activity" devices={devices} onClose={() => setPanel(null)} />}
       {panel === 'devices' && <DevicePanel key="devices" devices={devices} reload={loadDevices} onClose={() => setPanel(null)} />}
