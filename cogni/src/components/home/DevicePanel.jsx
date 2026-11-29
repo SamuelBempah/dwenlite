@@ -72,7 +72,7 @@ function PhoneSelf({ device }) {
       <ol className="list-decimal space-y-2 pl-5">
         <li>Open <b>Settings → About phone</b> and tap <b>Build number</b> 7 times. That turns on Developer options.</li>
         <li>Open <b>Settings → Developer options</b> and turn on <b>Wireless debugging</b>. Tap <b>Allow</b> when it asks about this Wi-Fi network.</li>
-        <li>Tap <b>Pair device with pairing code</b>. A 6 digit code and an address like <span className="font-mono">192.168.1.5:37123</span> appear. <b>Keep that window open</b> (use split screen or a pop-up window), then type the code and the number after the colon here:
+        <li>Tap <b>Pair device with pairing code</b>. A 6 digit code and an address like <span className="font-mono">192.168.1.5:37123</span> appear. <b>The code disappears if you leave that screen</b>, so show Cogni next to it with <b>split screen</b>: swipe up and hold to open recent apps, tap the small <b>Settings</b> icon above its card and choose <b>Split screen</b> (on Samsung: <b>Open in pop-up view</b>), then pick your browser for the other half and open Cogni there. Type the code and the number after the colon here:
           <div className="mt-1.5 grid grid-cols-2 gap-2"><input inputMode="numeric" value={pairPort} onChange={(e) => setPairPort(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="Pairing port, e.g. 37123" className={box} /><input inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="6 digit code" className={box} /></div>
           <button onClick={pair} disabled={!!busy || pairPort.length < 2 || code.length !== 6} className="mt-1.5 rounded-lg bg-violet-600 px-3 py-1.5 font-semibold hover:bg-violet-500 disabled:opacity-40">{busy === 'pair' ? 'Pairing...' : 'Pair'}</button>
         </li>
@@ -82,6 +82,15 @@ function PhoneSelf({ device }) {
         <li>Check that it worked: <button onClick={test} disabled={!!busy} className="rounded-lg border border-white/20 px-3 py-1 font-semibold hover:bg-white/10 disabled:opacity-40">{busy === 'test' ? 'Checking...' : 'Test'}</button></li>
       </ol>
       {msg.text && <p className={`mt-2 rounded-lg px-3 py-2 ${msg.type === 'ok' ? 'bg-emerald-500/10 text-emerald-200' : 'bg-red-500/10 text-red-200'}`}>{msg.text}</p>}
+      <details className="mt-3 rounded-lg border border-white/10 bg-slate-950/50 p-2.5">
+        <summary className="cursor-pointer font-semibold text-slate-200">Split screen is hard? There is an easier way if you have a computer</summary>
+        <ol className="mt-2 list-decimal space-y-1.5 pl-5">
+          <li>Have a computer that is already connected to Cogni. Plug this phone into it with a USB cable.</li>
+          <li>On the phone, turn on <b>USB debugging</b> (Developer options) and tap <b>Allow</b> on the prompt.</li>
+          <li>In Cogni, tell the assistant: <i>"Switch my phone to wireless mode on port 5555."</i> It runs one command on the computer. You can then unplug the cable.</li>
+          <li>Here in step 4, type <b>5555</b> as the port and tap <b>Connect</b>. There is no pairing code to type, and it works without Wi-Fi until the phone restarts.</li>
+        </ol>
+      </details>
       <p className="mt-2 text-slate-500">After you restart the phone or change Wi-Fi, turn Wireless debugging on again and repeat step 4 only (no need to pair again). Pairing is needed only the first time.</p>
     </div>
   );

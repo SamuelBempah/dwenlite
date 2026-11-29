@@ -1718,6 +1718,7 @@ export function createAgent(opts) {
     }
     if (!/^[\w.:-]+$/.test(serial)) throw new Error('Bad device serial.');
     const S = ['-s', serial];
+    if (act === 'tcpip') { const port = Number(a.port) || 5555; if (!(port >= 1024 && port <= 65535)) throw new Error('Choose a port between 1024 and 65535.'); return (await adbExec([...S, 'tcpip', String(port)], { timeout: 20000 })).trim() || `The phone now listens on port ${port}.`; }
     const sh = (cmd, t) => adbExec([...S, 'shell', cmd], { timeout: t || 30000 });
     const readScreen = async () => {
       await sh('uiautomator dump /sdcard/dwen-ui.xml', 25000);
