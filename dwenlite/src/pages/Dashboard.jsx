@@ -271,7 +271,7 @@ function Dashboard() {
               <Link to="/dwenlite-home" className="flex items-center gap-4 rounded-2xl border border-violet-500/30 bg-gradient-to-r from-violet-600/20 to-indigo-600/10 p-4 transition hover:border-violet-400/60">
                 <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-indigo-600 text-white"><HomeIcon size={22} /></span>
                 <span className="min-w-0 flex-1">
-                  <span className="block font-bold text-white">Dwenlite Home</span>
+                  <span className="block font-bold text-white">Dwenlite Cogni</span>
                   <span className="block truncate text-sm text-slate-400">Your personal assistant that works on your computer</span>
                 </span>
                 <ArrowRight size={20} className="shrink-0 text-violet-300" />

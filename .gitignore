@@ -67,3 +67,8 @@ node_modules/
 
 # dataconnect generated files
 .dataconnect
+
+# Cogni (separate app)
+cogni/node_modules
+cogni/dist
+cogni/dev-dist

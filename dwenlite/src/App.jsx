@@ -25,7 +25,9 @@ import Bundles from './pages/Bundles';
 import Reports from './pages/Reports';
 import AITeacher from './pages/AITeacher';
 import AdminUsage from './pages/AdminUsage';
-import DwenliteHome from './pages/DwenliteHome';
+// Dwenlite Home is now its own app, Cogni, on its own address
+const COGNI_URL = 'https://cogni.dwenlite.space';
+function GoToCogni() { useEffect(() => { window.location.replace(`${COGNI_URL}/app${window.location.search}`); }, []); return <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#c4b5fd' }}>Taking you to Cogni...</div>; }
 import SharedResult from './pages/SharedResult';
 
 import AppLayout from './components/layout/AppLayout';
@@ -211,7 +213,7 @@ function AppContent() {
         <Route path="/reports" element={<GuardedRoute component={Reports} setShowBanPopup={setShowBanPopup} isAuthenticated={isAuthenticated} isAccountDisabled={isAccountDisabled} />} />
         <Route path="/ai-teacher" element={<GuardedRoute component={AITeacher} setShowBanPopup={setShowBanPopup} isAuthenticated={isAuthenticated} isAccountDisabled={isAccountDisabled} />} />
         <Route path="/s/:id" element={<SharedResult />} />
-        <Route path="/dwenlite-home" element={<GuardedRoute component={DwenliteHome} setShowBanPopup={setShowBanPopup} isAuthenticated={isAuthenticated} isAccountDisabled={isAccountDisabled} />} />
+        <Route path="/dwenlite-home" element={<GoToCogni />} />
         <Route path="/admin-usage" element={<GuardedRoute component={AdminUsage} setShowBanPopup={setShowBanPopup} isAuthenticated={isAuthenticated} isAccountDisabled={isAccountDisabled} />} />
         <Route path="*" element={<NotFound />} />
       </Routes>

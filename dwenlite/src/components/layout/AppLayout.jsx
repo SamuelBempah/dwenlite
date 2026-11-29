@@ -138,7 +138,7 @@ const AppLayout = ({ children }) => {
                   <NavItem icon={<GraduationCap size={20} />} label="AI Teacher" to="/ai-teacher" />
                   <NavItem icon={<Sparkles size={20} />} label="Exams Prep" to="/exams-preparation" />
                   <NavItem icon={<HelpCircle size={20} />} label="Support" to="/community-support" />
-                  {isOwner && <NavItem icon={<Home size={20} />} label="Dwenlite Home" to="/dwenlite-home" />}
+                  {isOwner && <NavItem icon={<Home size={20} />} label="Dwenlite Cogni" to="/dwenlite-home" />}
                   {isAdmin && <NavItem icon={<BarChart3 size={20} />} label="Usage & admins" to="/admin-usage" />}
                 </nav>
 
