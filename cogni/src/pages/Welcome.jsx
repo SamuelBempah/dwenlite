@@ -7,7 +7,8 @@ import { auth } from '../firebase';
 import DwenLogo from '../components/home/DwenLogo';
 import { useInstall } from '../lib/install';
 
-const grad = 'bg-gradient-to-r from-violet-400 via-fuchsia-400 to-pink-300 bg-clip-text text-transparent';
+// the bottom padding keeps letters like g and y from being cut off by the gradient's box
+const grad = 'bg-gradient-to-r from-violet-400 via-fuchsia-400 to-pink-300 bg-clip-text pb-[0.18em] text-transparent';
 const fade = { hidden: { opacity: 0, y: 24 }, show: (i = 0) => ({ opacity: 1, y: 0, transition: { duration: 0.6, delay: i * 0.08, ease: [0.22, 1, 0.36, 1] } }) };
 const Reveal = ({ children, i = 0, className = '' }) => <motion.div variants={fade} custom={i} initial="hidden" whileInView="show" viewport={{ once: true, margin: '-60px' }} className={className}>{children}</motion.div>;
 
