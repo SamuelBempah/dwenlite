@@ -81,7 +81,7 @@ export const IMAGE_MODES = [
   { id: 'ui', label: 'Screen / error' },
 ];
 
-// Picture -> text. The free image model (Gemini) does the seeing; DeepSeek then works on the text.
+// Picture -> text. An image model reads the picture, then the assistant works on the text.
 // With no image model configured, the text is read on this device instead (Tesseract, free).
 export async function imageToText(file, { mode = 'describe', instruction = '' } = {}) {
   const blob = await resizeImage(file);

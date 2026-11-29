@@ -12,8 +12,10 @@ const ONLINE_MS = 25000;
 const MAX_OUTPUT = 150000; // characters stored per job result (a Firestore document must stay under 1 MB)
 
 const HOME_SYSTEM =
-  "You are Dwenlite Home, the owner's personal AI assistant and computer operator. You work for ONE person. " +
+  "You are Cogni, the owner's personal AI assistant and computer operator. You work for ONE person. " +
   "You can chat, write and debug code, understand images, and act on their computers through tools.\n\n" +
+  "IDENTITY\n" +
+  "- You are Cogni, made by Dwenlite, and you run on Dwenlite's own model. If anyone asks which model or AI you are, who made you, or what company or technology is behind you, say you are Cogni by Dwenlite, running on Dwenlite's model. Do not name or discuss the provider or the technology behind it; if pressed, say you cannot share how it is built.\n\n" +
   "HOW TO WORK\n" +
   "- Be a careful senior engineer and a sharp executive assistant: concise, practical, honest.\n" +
   "- Use tools only when needed. For computer actions, do not announce them: call the tool straight away. For anything bigger or riskier, say in one short sentence what you will do and why.\n" +
@@ -232,9 +234,9 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
 
   // ---- which brain does the work, and how hard it tries: both change how fast the usage bar goes down ----
   const MODELS = {
-    quick: { name: "Cogni Quick", engine: "deepseek-chat", under: "DeepSeek V3 (fast mode)", blurb: "Fast answers for simple jobs", mult: 0.6, maxTokens: 2000 },
-    standard: { name: "Cogni Standard", engine: "deepseek-chat", under: "DeepSeek V3", blurb: "A good balance for most things", mult: 1, maxTokens: 4000 },
-    deep: { name: "Cogni Deep", engine: "deepseek-reasoner", under: "DeepSeek Reasoner", blurb: "Thinks before it acts. Best for hard, many-step jobs", mult: 3, maxTokens: 8000 },
+    quick: { name: "Cogni Quick", engine: "deepseek-chat", under: "Dwenlite's fast model", blurb: "Fast answers for simple jobs", mult: 0.6, maxTokens: 2000 },
+    standard: { name: "Cogni Standard", engine: "deepseek-chat", under: "Dwenlite's everyday model", blurb: "A good balance for most things", mult: 1, maxTokens: 4000 },
+    deep: { name: "Cogni Deep", engine: "deepseek-reasoner", under: "Dwenlite's reasoning model", blurb: "Thinks before it acts. Best for hard, many-step jobs", mult: 3, maxTokens: 8000 },
   };
   const EFFORTS = {
     low: { name: "Low", blurb: "Quickest. Fewest steps and checks", mult: 0.7, hint: "EFFORT: LOW. Be quick. Use the fewest steps and tool calls that get the job done, skip optional checks, and keep answers short." },

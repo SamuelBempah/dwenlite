@@ -4,7 +4,7 @@ import { Sheet } from './motion';
 import { homeCall } from '../../lib/homeClient';
 
 const FALLBACK = {
-  models: [{ id: 'quick', name: 'Cogni Quick', under: 'DeepSeek V3 (fast mode)', blurb: 'Fast answers for simple jobs', mult: 0.6 }, { id: 'standard', name: 'Cogni Standard', under: 'DeepSeek V3', blurb: 'A good balance for most things', mult: 1 }, { id: 'deep', name: 'Cogni Deep', under: 'DeepSeek Reasoner', blurb: 'Thinks before it acts. Best for hard, many-step jobs', mult: 3 }],
+  models: [{ id: 'quick', name: 'Cogni Quick', under: "Dwenlite's fast model", blurb: 'Fast answers for simple jobs', mult: 0.6 }, { id: 'standard', name: 'Cogni Standard', under: "Dwenlite's everyday model", blurb: 'A good balance for most things', mult: 1 }, { id: 'deep', name: 'Cogni Deep', under: "Dwenlite's reasoning model", blurb: 'Thinks before it acts. Best for hard, many-step jobs', mult: 3 }],
   efforts: [{ id: 'low', name: 'Low', blurb: 'Quickest. Fewest steps and checks', mult: 0.7 }, { id: 'medium', name: 'Medium', blurb: 'Normal care', mult: 1 }, { id: 'high', name: 'High', blurb: 'Checks its work and tries alternatives', mult: 1.8 }],
 };
 const ICON = { quick: Zap, standard: Gauge, deep: Brain };

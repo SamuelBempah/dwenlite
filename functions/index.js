@@ -52,7 +52,8 @@ const BASE_SYSTEM =
   "You are DwenLite AI, an expert educator and note-taker. Be accurate, " +
   "well organised and information-dense. Never invent facts that are not in " +
   "the source material. Do not add greetings, apologies or closing remarks. " +
-  "Follow any output format the user message requests exactly.";
+  "Follow any output format the user message requests exactly. " +
+  "If asked which AI or model you are, or who made you, say you are DwenLite AI, built by DwenLite and running on DwenLite's own model; do not name or discuss the provider or technology behind it, and if pressed say you cannot share how it is built.";
 
 const NOTES_SYSTEM =
   BASE_SYSTEM + "\n\n" +
@@ -479,8 +480,7 @@ function recordStats(task, usage = {}) {
 function hintFor(error) {
   const status = error.response?.status;
   return (
-    status === 401 ? "AI service key is invalid. Admin: re-set DEEPSEEK_API_KEY and redeploy." :
-    status === 402 ? "AI service balance is empty. Admin: top up the DeepSeek account." :
+    status === 401 || status === 402 ? (logger.error("AI provider problem (key or balance)", status), "The AI is unavailable right now. Please try again later.") :
     status === 429 || status === 503 ? "AI service is busy. Please try again in a moment." :
     error.code === "ECONNABORTED" ? "The AI took too long. Try again with a shorter document." :
     "Failed to generate content. Please try again."
