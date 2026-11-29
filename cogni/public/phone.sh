@@ -12,12 +12,20 @@ die() { printf '\nSomething went wrong: %s\n' "$*" >&2; exit 1; }
 
 command -v pkg >/dev/null 2>&1 || die "This is meant to run inside the Termux app on an Android phone (get Termux from F-Droid)."
 
-say "Installing what Cogni needs (Node.js, adb and curl). This can take a minute..."
-yes | pkg update -y >/dev/null 2>&1 || true
-pkg install -y nodejs android-tools curl >/dev/null 2>&1 || pkg install -y nodejs android-tools curl || die "could not install the packages. Check your internet connection and try again."
+say "Updating Termux first (this avoids most install errors). It can take a few minutes..."
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y >/dev/null 2>&1 || pkg update -y || true
+apt-get -y -o Dpkg::Options::="--force-confnew" full-upgrade >/dev/null 2>&1 || pkg upgrade -y || true
+say "Installing what Cogni needs (Node.js, adb and curl)..."
+pkg install -y nodejs android-tools curl openssl || die "could not install the packages. Check your internet connection and try again."
+# an old Termux with newer packages can leave programs that will not start: say so plainly instead of failing later
+node -v >/dev/null 2>&1 && curl --version >/dev/null 2>&1 || die "Termux's programs do not match each other yet. Run these three lines, then run this command again:
+  termux-change-repo
+  pkg update -y && pkg upgrade -y
+  pkg install -y nodejs curl openssl android-tools"
 NODE_BIN="$(command -v node)"
 MAJOR="$("$NODE_BIN" -p 'process.versions.node.split(".")[0]')"
-[ "$MAJOR" -ge 18 ] 2>/dev/null || die "Node.js $MAJOR is too old. Run: pkg upgrade"
+[ "$MAJOR" -ge 18 ] 2>/dev/null || die "Node.js $MAJOR is too old. Run: pkg upgrade -y"
 
 say "Getting the latest Cogni helper..."
 mkdir -p "$HOME_DIR/agent"

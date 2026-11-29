@@ -289,7 +289,7 @@ export default function DevicePanel({ devices, reload, onClose }) {
                         <p className="text-xs font-semibold text-white">Step 3. Let Cogni control the screen</p>
                         <p className="mt-1 text-xs text-slate-400">Come back here, tap <b>Control</b> next to the phone in your devices list, and follow the Wireless debugging steps. That lets Cogni tap, type and read the screen.</p>
                       </div>
-                      <p className="text-xs text-slate-500">Good to know: it works while the phone is on Wi-Fi with Termux running. In Android's battery settings set Termux to Unrestricted. Install the Termux:Boot app too if you want it to start again after a restart.</p>
+                      <p className="text-xs text-slate-500">If you see an error like "cannot locate symbol" or "CANNOT LINK EXECUTABLE", Termux's programs are out of step. In Termux run <span className="font-mono">pkg update -y &amp;&amp; pkg upgrade -y</span> (press Enter or Y if it asks about files), then paste the command again. Good to know: it works while the phone is on Wi-Fi with Termux running. In Android's battery settings set Termux to Unrestricted. Install the Termux:Boot app too if you want it to start again after a restart.</p>
                     </div>
                   )}
                   {osPick !== 'windows' && osPick !== 'phone' && (
