@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { auth, db } from '../../firebase';
 import StreakChip from '../StreakChip';
-import { useIsOwner, useIsAdmin } from '../../lib/homeClient';
+import { useIsAdmin } from '../../lib/homeClient';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { 
   Menu, X, LayoutDashboard, GraduationCap, 
@@ -18,7 +18,6 @@ const AppLayout = ({ children }) => {
   const [gCoins, setGCoins] = useState(0);
   const [currentUser, setCurrentUser] = useState(null);
   // set by the admin pages once the server has confirmed you are the owner; the server still checks every request
-  const isOwner = useIsOwner();
   const isAdmin = useIsAdmin();
 
   useEffect(() => {
@@ -138,7 +137,6 @@ const AppLayout = ({ children }) => {
                   <NavItem icon={<GraduationCap size={20} />} label="AI Teacher" to="/ai-teacher" />
                   <NavItem icon={<Sparkles size={20} />} label="Exams Prep" to="/exams-preparation" />
                   <NavItem icon={<HelpCircle size={20} />} label="Support" to="/community-support" />
-                  {isOwner && <NavItem icon={<Home size={20} />} label="Dwenlite Cogni" to="/dwenlite-home" />}
                   {isAdmin && <NavItem icon={<BarChart3 size={20} />} label="Usage & admins" to="/admin-usage" />}
                 </nav>
 

@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion, useInView } from 'framer-motion';
 import { onAuthStateChanged } from 'firebase/auth';
-import { ArrowRight, Check, Eye, Heart, Laptop, MessageCircle, Mic, Moon, Shield, Smartphone, Sparkles, Zap } from 'lucide-react';
+import { ArrowRight, Check, Download, Eye, Heart, Laptop, MessageCircle, Mic, Moon, Shield, Smartphone, Sparkles, Zap } from 'lucide-react';
 import { auth } from '../firebase';
 import DwenLogo from '../components/home/DwenLogo';
+import { useInstall } from '../lib/install';
 
 const grad = 'bg-gradient-to-r from-violet-400 via-fuchsia-400 to-pink-300 bg-clip-text text-transparent';
 const fade = { hidden: { opacity: 0, y: 24 }, show: (i = 0) => ({ opacity: 1, y: 0, transition: { duration: 0.6, delay: i * 0.08, ease: [0.22, 1, 0.36, 1] } }) };
@@ -110,6 +111,10 @@ export default function Welcome() {
   const nav = useNavigate(); const [signed, setSigned] = useState(false);
   useEffect(() => onAuthStateChanged(auth, (u) => setSigned(!!u)), []);
   const start = () => nav(signed ? '/app' : '/login');
+  const inst = useInstall(); const [iosHelp, setIosHelp] = useState(false);
+  const installBtn = (inst.canInstall || inst.needsHelp) && (
+    <button onClick={() => (inst.canInstall ? inst.install() : setIosHelp((v) => !v))} className="flex items-center gap-1.5 rounded-xl border border-white/15 px-3 py-2 text-sm text-slate-200 hover:bg-white/5"><Download size={15} /> <span className="hidden sm:inline">Install app</span><span className="sm:hidden">Install</span></button>
+  );
   return (
     <div className="relative min-h-dvh overflow-x-hidden bg-[#09090f] text-white">
       <style>{`@keyframes cg-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-14px)}}@keyframes cg-drift{0%,100%{transform:translate(0,0)}50%{transform:translate(40px,-30px)}}`}</style>
@@ -122,11 +127,13 @@ export default function Welcome() {
       <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-5 py-4">
         <Link to="/" className="flex items-center gap-2.5"><DwenLogo size={34} /><span className="text-lg font-extrabold tracking-tight">Dwenlite <span className={grad}>Cogni</span></span></Link>
         <div className="flex items-center gap-2">
+          {installBtn}
           {!signed && <Link to="/login" className="rounded-xl px-3 py-2 text-sm text-slate-300 hover:text-white">Sign in</Link>}
           <button onClick={start} className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-200">{signed ? 'Open Cogni' : 'Start free'}</button>
         </div>
       </header>
 
+      {iosHelp && <div className="relative z-10 mx-auto max-w-6xl px-5"><p className="rounded-2xl border border-violet-500/30 bg-violet-500/10 p-3 text-sm text-violet-100">To install Cogni on iPhone or iPad: tap the Share button in Safari, then choose <b>Add to Home Screen</b>.</p></div>}
       {/* hero */}
       <section className="relative z-10 mx-auto grid max-w-6xl items-center gap-10 px-5 pb-16 pt-6 md:grid-cols-2 md:pt-14">
         <div>
@@ -141,7 +148,7 @@ export default function Welcome() {
             <button onClick={start} className="group inline-flex items-center gap-2 rounded-2xl bg-violet-600 px-6 py-3 text-base font-semibold shadow-lg shadow-violet-900/40 hover:bg-violet-500">{signed ? 'Open Cogni' : 'Start free'} <ArrowRight size={18} className="transition-transform group-hover:translate-x-1" /></button>
             <a href="#how" className="rounded-2xl border border-white/15 px-5 py-3 text-base text-slate-200 hover:bg-white/5">See what it does</a>
           </motion.div>
-          <p className="mt-4 text-xs text-slate-500">Free to start. No card needed.</p>
+          <p className="mt-4 text-xs text-slate-500">Free to start. No card needed. Works as an app on your phone and computer.</p>
         </div>
         <motion.div initial={{ opacity: 0, y: 30, rotate: 1.5 }} animate={{ opacity: 1, y: 0, rotate: 0 }} transition={{ delay: 0.6, duration: 0.8 }} className="flex justify-center md:justify-end"><Demo /></motion.div>
       </section>
