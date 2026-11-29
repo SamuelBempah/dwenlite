@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.25.0';
+export const VERSION = '2.26.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -855,6 +855,10 @@ export function createBrowser({ root, api, log, see }) {
 }
 
 // ----------------------------------------------------------------------------- other devices: Android phones over USB or Wi-Fi debugging, and things on the local network
+// On an Android phone the helper runs inside Termux, and the phone controls itself through its own Wireless debugging
+export const IS_PHONE = process.platform === 'android' || !!process.env.TERMUX_VERSION;
+export function adbSetupHint(platform = process.platform) { return platform === 'android' ? 'adb is not installed in Termux yet. In Termux run:  pkg install android-tools   then try again.' : ''; }
+export const PHONE_HINT = 'This phone is not connected to its own Wireless debugging yet. Open Settings > Developer options > Wireless debugging, turn it on (the phone must be on Wi-Fi), then in Cogni open Your devices > this phone > Let Cogni control this phone and follow the steps.';
 const ADB_HINT = 'No Android device is connected. On the phone: Settings > About phone > tap "Build number" 7 times, then Settings > Developer options > turn on USB debugging (plug it in and accept the prompt) or Wireless debugging (then use pair/connect with the IP and port shown there).';
 const KEYS_ANDROID = { home: 'KEYCODE_HOME', back: 'KEYCODE_BACK', recents: 'KEYCODE_APP_SWITCH', recent: 'KEYCODE_APP_SWITCH', enter: 'KEYCODE_ENTER', power: 'KEYCODE_POWER', wake: 'KEYCODE_WAKEUP', volume_up: 'KEYCODE_VOLUME_UP', volume_down: 'KEYCODE_VOLUME_DOWN', mute: 'KEYCODE_VOLUME_MUTE', delete: 'KEYCODE_DEL', backspace: 'KEYCODE_DEL', tab: 'KEYCODE_TAB', up: 'KEYCODE_DPAD_UP', down: 'KEYCODE_DPAD_DOWN', left: 'KEYCODE_DPAD_LEFT', right: 'KEYCODE_DPAD_RIGHT', menu: 'KEYCODE_MENU', search: 'KEYCODE_SEARCH', play_pause: 'KEYCODE_MEDIA_PLAY_PAUSE', camera: 'KEYCODE_CAMERA' };
 // extra things that are never run on a phone
@@ -887,7 +891,8 @@ export function parseUiXml(xml) {
 
 function ipv4Hosts() {
   const hosts = [];
-  for (const list of Object.values(os.networkInterfaces())) for (const i of list || []) {
+  let nets = {}; try { nets = os.networkInterfaces(); } catch { /* some phones refuse to list networks */ }
+  for (const list of Object.values(nets)) for (const i of list || []) {
     if (i.family !== 'IPv4' || i.internal || !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(i.address)) continue;
     const p = i.address.split('.').map(Number);
     for (let n = 1; n < 255; n++) if (n !== p[3]) hosts.push(`${p[0]}.${p[1]}.${p[2]}.${n}`);
@@ -1681,6 +1686,7 @@ export function createAgent(opts) {
   async function androidRun(a) {
     const act = a.action;
     if (act === 'setup') {
+      if (IS_PHONE) throw new Error(adbSetupHint('android') || 'On a phone, install the tools in Termux with: pkg install android-tools');
       const url = `https://dl.google.com/android/repository/platform-tools-latest-${IS_WIN ? 'windows' : IS_MAC ? 'darwin' : 'linux'}.zip`;
       const r = await fetch(url); if (!r.ok) throw new Error(`Download failed (${r.status}).`);
       const zip = path.join(os.tmpdir(), 'dwenlite-platform-tools.zip');
@@ -1691,7 +1697,7 @@ export function createAgent(opts) {
       adbPath = ''; if (!(await findAdb())) throw new Error('The download finished but adb was not found.');
       return `Android tools installed in ${path.join(root, 'platform-tools')}. ${(await adbExec(['version'])).split('\n')[0]}`;
     }
-    if (!(await findAdb())) throw new Error('adb (Android Debug Bridge) is not installed on this computer. Run the android tool with action "setup" to download it, or install Android platform-tools.');
+    if (!(await findAdb())) throw new Error(IS_PHONE ? adbSetupHint('android') : 'adb (Android Debug Bridge) is not installed on this computer. Run the android tool with action "setup" to download it, or install Android platform-tools.');
     if (act === 'pair') {
       if (!/^[\w.-]+:\d{2,5}$/.test(a.host || '') || !/^\d{6}$/.test(String(a.code || ''))) throw new Error('Give the pairing address as ip:port and the 6 digit pairing code shown on the phone (Developer options > Wireless debugging > Pair device with pairing code).');
       return (await adbExec(['pair', a.host, String(a.code)], { timeout: 30000 })).trim();
@@ -1707,7 +1713,7 @@ export function createAgent(opts) {
     let serial = a.serial;
     if (!serial) {
       if (ready.length === 1) serial = ready[0].serial;
-      else if (!ready.length) throw new Error(list.length ? `The phone is ${list[0].state}. If it says unauthorized, accept the debugging prompt on the phone.` : ADB_HINT);
+      else if (!ready.length) throw new Error(list.length ? `The phone is ${list[0].state}. If it says unauthorized, accept the debugging prompt on the phone.` : (IS_PHONE ? PHONE_HINT : ADB_HINT));
       else throw new Error(`Several phones are connected (${ready.map((d) => d.serial).join(', ')}). Say which serial to use.`);
     }
     if (!/^[\w.:-]+$/.test(serial)) throw new Error('Bad device serial.');
@@ -1949,7 +1955,7 @@ export function createAgent(opts) {
       return e.existed ? `Put ${f} back the way it was.` : `Removed ${f} (it did not exist before).`;
     },
     async system_info() {
-      const info = { platform: process.platform, release: os.release(), arch: os.arch(), hostname: os.hostname(), user: os.userInfo().username, cpus: `${os.cpus().length} x ${(os.cpus()[0] || {}).model || ''}`.trim(),
+      const info = { platform: process.platform, release: os.release(), arch: os.arch(), hostname: os.hostname(), user: (() => { try { return os.userInfo().username; } catch { return process.env.USER || 'user'; } })(), cpus: `${os.cpus().length} x ${(os.cpus()[0] || {}).model || ''}`.trim(),
         memory_total_gb: +(os.totalmem() / 1e9).toFixed(1), memory_free_gb: +(os.freemem() / 1e9).toFixed(1), uptime_hours: +(os.uptime() / 3600).toFixed(1), node: process.version, work_folder: root, shell_allowed: opts.shell, gui_allowed: opts.gui };
       try { if (!IS_WIN) info.disk = (await run('df', ['-h', root], { timeout: 5000 })).stdout.trim(); } catch { /* optional */ }
       return JSON.stringify(info, null, 2);

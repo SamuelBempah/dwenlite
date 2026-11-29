@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { Activity, Monitor, Plus, Trash2, Copy, Check, Download, X, Wifi, WifiOff, FolderOpen } from 'lucide-react';
+import { Activity, Monitor, Smartphone, Plus, Trash2, Copy, Check, Download, X, Wifi, WifiOff, FolderOpen } from 'lucide-react';
 import { HOME_URL, homeCall } from '../../lib/homeClient';
 import toast from 'react-hot-toast';
 import { Sheet, Tap } from './motion';
@@ -8,6 +8,7 @@ import { sleep } from '../../lib/homeTimer';
 // Pair a computer: create it here, then run the small agent on that computer with the shown command.
 const winOneLine = () => `& ([scriptblock]::Create((irm ${window.location.origin}/get.ps1)))`; // it asks for the code
 const unixOneLine = () => `curl -fsSL ${window.location.origin}/install.sh | sh`; // it asks for the code
+const phoneOneLine = () => `curl -fsSL ${window.location.origin}/phone.sh | sh`; // for Termux on an Android phone; it asks for the code
 
 // A small copy icon: tap it and the text is on the clipboard (the icon turns into a tick for a moment)
 function CopyIcon({ text, label = 'Copy' }) {
@@ -36,6 +37,43 @@ function AntivirusNote() {
   );
 }
 
+
+// A phone that runs the helper (in Termux) can control ITSELF through its own Wireless debugging. This walks through pairing it.
+function PhoneSelf({ device }) {
+  const [pairPort, setPairPort] = useState(''); const [code, setCode] = useState(''); const [connPort, setConnPort] = useState('');
+  const [busy, setBusy] = useState(''); const [msg, setMsg] = useState({ type: '', text: '' });
+  const job = async (type, args, summary) => {
+    const { id } = await homeCall('job_create', { deviceId: device.id, type, args, summary });
+    for (let i = 0; i < 40; i++) { await sleep(1500); const j = await homeCall('job_get', { id }); if (j.status === 'done') return j.result || ''; if (j.status === 'error' || j.status === 'cancelled') throw new Error(String(j.result || 'That did not work.').replace(/^Error:\s*/, '')); }
+    throw new Error('The phone did not answer. Is Termux still open?');
+  };
+  const go = (key, fn) => async () => { setBusy(key); setMsg({ type: '', text: '' }); try { const out = await fn(); setMsg({ type: 'ok', text: String(out).slice(0, 300) }); } catch (e) { setMsg({ type: 'err', text: e.message }); } finally { setBusy(''); } };
+  const pair = go('pair', () => job('android', { action: 'pair', host: `127.0.0.1:${pairPort.trim()}`, code: code.trim() }, 'Pairing this phone with itself'));
+  const connect = go('connect', () => job('android', { action: 'connect', host: `127.0.0.1:${connPort.trim()}` }, 'Connecting this phone to itself'));
+  const test = go('test', async () => { const out = await job('android', { action: 'devices' }, 'Checking the phone'); return /\bdevice\b/.test(out) ? `Connected. ${out.trim()}` : `Not connected yet. ${out.trim()}`; });
+  const box = 'w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-violet-500';
+  return (
+    <div className="-mt-1 rounded-xl border border-violet-500/30 bg-violet-500/5 p-3 text-xs text-slate-300">
+      <p className="mb-1 text-sm font-semibold text-white">Let Cogni control this phone</p>
+      <p className="mb-2 text-slate-400">Your phone talks to itself over its own Wireless debugging. The phone must be connected to Wi-Fi while you do this. Do these once:</p>
+      <ol className="list-decimal space-y-2 pl-5">
+        <li>Open <b>Settings → About phone</b> and tap <b>Build number</b> 7 times. That turns on Developer options.</li>
+        <li>Open <b>Settings → Developer options</b> and turn on <b>Wireless debugging</b>. Tap <b>Allow</b> when it asks about this Wi-Fi network.</li>
+        <li>Tap <b>Pair device with pairing code</b>. A 6 digit code and an address like <span className="font-mono">192.168.1.5:37123</span> appear. <b>Keep that window open</b> (use split screen or a pop-up window), then type the code and the number after the colon here:
+          <div className="mt-1.5 grid grid-cols-2 gap-2"><input inputMode="numeric" value={pairPort} onChange={(e) => setPairPort(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="Pairing port, e.g. 37123" className={box} /><input inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="6 digit code" className={box} /></div>
+          <button onClick={pair} disabled={!!busy || pairPort.length < 2 || code.length !== 6} className="mt-1.5 rounded-lg bg-violet-600 px-3 py-1.5 font-semibold hover:bg-violet-500 disabled:opacity-40">{busy === 'pair' ? 'Pairing...' : 'Pair'}</button>
+        </li>
+        <li>Go back to the main <b>Wireless debugging</b> screen. Under <b>IP address &amp; Port</b> you will see something like <span className="font-mono">192.168.1.5:41234</span>. This number is different from the pairing one. Type the number after the colon:
+          <div className="mt-1.5 flex gap-2"><input inputMode="numeric" value={connPort} onChange={(e) => setConnPort(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="Port, e.g. 41234" className={box} /><button onClick={connect} disabled={!!busy || connPort.length < 2} className="shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 font-semibold hover:bg-violet-500 disabled:opacity-40">{busy === 'connect' ? 'Connecting...' : 'Connect'}</button></div>
+        </li>
+        <li>Check that it worked: <button onClick={test} disabled={!!busy} className="rounded-lg border border-white/20 px-3 py-1 font-semibold hover:bg-white/10 disabled:opacity-40">{busy === 'test' ? 'Checking...' : 'Test'}</button></li>
+      </ol>
+      {msg.text && <p className={`mt-2 rounded-lg px-3 py-2 ${msg.type === 'ok' ? 'bg-emerald-500/10 text-emerald-200' : 'bg-red-500/10 text-red-200'}`}>{msg.text}</p>}
+      <p className="mt-2 text-slate-500">After you restart the phone or change Wi-Fi, turn Wireless debugging on again and repeat step 4 only (no need to pair again). Pairing is needed only the first time.</p>
+    </div>
+  );
+}
+
 export default function DevicePanel({ devices, reload, onClose }) {
   const [name, setName] = useState('');
   const [shell, setShell] = useState(true);
@@ -44,8 +82,9 @@ export default function DevicePanel({ devices, reload, onClose }) {
   const [busy, setBusy] = useState(false);
   const [pair, setPair] = useState(null); // { code, until }
   const [how, setHow] = useState(null); // null (choosing) | 'code' | 'manual'
-  const [osPick, setOsPick] = useState(() => { try { const p = String(navigator.userAgentData && navigator.userAgentData.platform || navigator.platform || ''); return /win/i.test(p) ? 'windows' : /mac/i.test(p) ? 'mac' : /linux|x11/i.test(p) ? 'linux' : null; } catch { return null; } });
+  const [osPick, setOsPick] = useState(() => { try { if (/android|iphone|ipad/i.test(navigator.userAgent)) return null; const p = String(navigator.userAgentData && navigator.userAgentData.platform || navigator.platform || ''); return /win/i.test(p) ? 'windows' : /mac/i.test(p) ? 'mac' : /linux|x11/i.test(p) ? 'linux' : null; } catch { return null; } });
   const [now, setNow] = useState(Date.now());
+  const [phoneFor, setPhoneFor] = useState(null);
   const [tests, setTests] = useState({});
   // keeps a 40 second command running on the computer and checks that it stays shown as online the whole time
   const runTest = async (d) => {
@@ -86,7 +125,7 @@ export default function DevicePanel({ devices, reload, onClose }) {
   };
   const getCode = async () => {
     setBusy(true);
-    try { const r = await homeCall('pair_code_create', { name: name.trim() || 'My computer', shell, gui }); setPair({ code: r.code, until: Date.now() + r.expiresInMinutes * 60000 }); } catch (e) { toast.error(e.message); } finally { setBusy(false); }
+    try { const r = await homeCall('pair_code_create', { name: name.trim() || (osPick === 'phone' ? 'My phone' : 'My computer'), shell: true, gui: osPick === 'phone' ? false : gui }); setPair({ code: r.code, until: Date.now() + r.expiresInMinutes * 60000 }); } catch (e) { toast.error(e.message); } finally { setBusy(false); }
   };
   useEffect(() => { if (!pair) return undefined; const t = setInterval(() => setNow(Date.now()), 20000); return () => clearInterval(t); }, [pair]);
   const reconnect = async (d) => {
@@ -118,7 +157,7 @@ export default function DevicePanel({ devices, reload, onClose }) {
           {devices.map((d) => (
             <Fragment key={d.id}>
             <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-slate-900/70 p-3">
-              <Monitor size={20} className="shrink-0 text-violet-300" />
+              {d.platform === 'android' ? <Smartphone size={20} className="shrink-0 text-violet-300" /> : <Monitor size={20} className="shrink-0 text-violet-300" />}
               <div className="min-w-0 flex-1">
                 <p className="truncate font-semibold">{d.name}</p>
                 <p className="truncate text-xs text-slate-500">
@@ -128,10 +167,12 @@ export default function DevicePanel({ devices, reload, onClose }) {
                 </p>
               </div>
               {d.online && d.caps && d.caps.shell && <button onClick={() => runTest(d)} disabled={!!(tests[d.id] && tests[d.id].running)} aria-label={`Test the connection to ${d.name}`} title="Test that it stays online during a long command" className="rounded-lg p-2 text-slate-500 hover:bg-white/10 hover:text-slate-200 disabled:opacity-40"><Activity size={16} /></button>}
+              {d.platform === 'android' && d.online && <button onClick={() => setPhoneFor(phoneFor === d.id ? null : d.id)} className="shrink-0 rounded-lg bg-violet-600 px-2.5 py-1.5 text-xs font-semibold hover:bg-violet-500">Control</button>}
               {!d.online && <button onClick={() => reconnect(d)} disabled={busy} className="shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold hover:bg-violet-500 disabled:opacity-50">Reconnect</button>}
               <button onClick={() => { setFoldersFor(foldersFor === d.id ? null : d.id); setFolderText((d.folders || []).join('\n')); }} aria-label={`Folders and picture reading for ${d.name}`} title="Folders it may use, and picture reading" className="rounded-lg p-2 text-slate-500 hover:bg-white/10 hover:text-slate-200"><FolderOpen size={16} /></button>
               <button onClick={() => remove(d)} aria-label={`Remove ${d.name}`} className="rounded-lg p-2 text-slate-500 hover:bg-red-500/10 hover:text-red-400"><Trash2 size={16} /></button>
             </div>
+            {phoneFor === d.id && <PhoneSelf device={d} />}
             {tests[d.id] && <p className={`-mt-1 rounded-xl border px-3 py-2 text-xs ${tests[d.id].running ? 'border-violet-500/30 bg-violet-500/10 text-violet-100' : tests[d.id].ok ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100' : 'border-red-500/30 bg-red-500/10 text-red-100'}`}>{tests[d.id].text}</p>}
             {foldersFor === d.id && (
               <div className="-mt-1 rounded-xl border border-white/10 bg-slate-900/50 p-3 text-xs">
@@ -189,8 +230,8 @@ export default function DevicePanel({ devices, reload, onClose }) {
               {(!pair || pair.until < now) ? (
                 <>
                   <p className="text-xs text-slate-400">What kind of computer are you connecting?</p>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[['windows', 'Windows'], ['mac', 'Mac'], ['linux', 'Linux']].map(([k, label]) => <button key={k} onClick={() => setOsPick(k)} aria-pressed={osPick === k} data-testid={`os-${k}`} className={`rounded-xl border px-2 py-2.5 text-sm font-semibold ${osPick === k ? 'border-violet-400 bg-violet-500/20 text-white' : 'border-white/10 bg-slate-900/60 text-slate-300 hover:bg-slate-800'}`}>{label}</button>)}
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {[['windows', 'Windows'], ['mac', 'Mac'], ['linux', 'Linux'], ['phone', 'Android phone']].map(([k, label]) => <button key={k} onClick={() => setOsPick(k)} aria-pressed={osPick === k} data-testid={`os-${k}`} className={`rounded-xl border px-2 py-2.5 text-sm font-semibold ${osPick === k ? 'border-violet-400 bg-violet-500/20 text-white' : 'border-white/10 bg-slate-900/60 text-slate-300 hover:bg-slate-800'}`}>{label}</button>)}
                   </div>
                   <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder="Name for this computer, e.g. Work laptop" className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm outline-none focus:border-violet-500" />
                   <button onClick={getCode} disabled={busy || !osPick} className="flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 py-2.5 text-sm font-semibold hover:bg-violet-500 disabled:opacity-50"><Plus size={16} /> {pair ? 'That code expired. Get a new one' : 'Get my code'}</button>
@@ -219,7 +260,19 @@ export default function DevicePanel({ devices, reload, onClose }) {
                       <AntivirusNote />
                     </>
                   )}
-                  {osPick !== 'windows' && (
+                  {osPick === 'phone' && (
+                    <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3">
+                      <ol className="list-decimal space-y-1.5 pl-5 text-xs text-slate-300">
+                        <li>On the phone, install <b>Termux</b> from <b>F-Droid</b> (f-droid.org). Do not use the Play Store copy, it is out of date.</li>
+                        <li>Open Termux, copy the line below, paste it in and press Enter. It installs what it needs and takes about a minute.</li>
+                        <li>When it asks for the code, paste it (the copy icon above copies it) and press Enter.</li>
+                        <li>Then tap <b>Control</b> next to the phone in this list and follow the Wireless debugging steps. That lets Cogni tap, type and read the phone's screen.</li>
+                      </ol>
+                      <div className="mt-2 flex items-center gap-2 rounded-lg bg-black/50 p-2.5"><p className="min-w-0 flex-1 select-all break-all font-mono text-[11px] text-slate-200">{phoneOneLine()}</p><CopyIcon text={phoneOneLine()} label="Copy the line" /></div>
+                      <p className="mt-2 text-xs text-slate-400">Good to know: it works while the phone is on Wi-Fi with Termux running. In Android's battery settings set Termux to Unrestricted. Install the Termux:Boot app too if you want it to start again after a restart.</p>
+                    </div>
+                  )}
+                  {osPick !== 'windows' && osPick !== 'phone' && (
                     <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3">
                       <ol className="list-decimal space-y-1.5 pl-5 text-xs text-slate-300">
                         <li>Open the <b>Terminal</b> on that {osPick === 'mac' ? 'Mac' : 'Linux computer'}.</li>
