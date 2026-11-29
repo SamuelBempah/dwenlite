@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.27.1';
+export const VERSION = '2.28.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1686,6 +1686,19 @@ export function createAgent(opts) {
       resolve(stdout);
     });
   });
+  async function withLocalFallback(host, fn, what) {
+    const m = /^(127\.0\.0\.1|localhost):(\d+)$/.exec(host);
+    const tryOne = async (h) => { const r = await fn(h); if (/failed to (connect|authenticate)|unable to connect|refused|error:/i.test(r)) throw new Error(r); return r; };
+    try { return await tryOne(host); } catch (e1) {
+      if (!m || !IS_PHONE) throw e1;
+      let ips = []; try { ips = Object.values(os.networkInterfaces() || {}).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address); } catch { /* ignore */ }
+      for (const ip of ips) { try { return await tryOne(`${ip}:${m[2]}`); } catch { /* next */ } }
+      const tip = what === 'pairing'
+        ? 'The pairing port only works while the "Pair device with pairing code" box is open on the phone, and the code and port change every time it is opened. Keep that box open (use split-screen), enter the port and code shown right now, and try again.'
+        : 'For Connect, use the port shown on the main Wireless debugging screen (under IP address & Port), not the pairing port. Make sure Wi-Fi is on and Wireless debugging is still switched on.';
+      throw new Error(`${String(e1.message || e1).slice(0, 200)}. ${tip}`);
+    }
+  }
   async function androidRun(a) {
     const act = a.action;
     if (act === 'setup') {
@@ -1703,12 +1716,13 @@ export function createAgent(opts) {
     if (!(await findAdb())) throw new Error(IS_PHONE ? `${adbSetupHint('android')} (helper ${VERSION}; looked in ${process.env.PREFIX || '(no PREFIX)'}/bin and PATH)` : 'adb (Android Debug Bridge) is not installed on this computer. Run the android tool with action "setup" to download it, or install Android platform-tools.');
     if (act === 'pair') {
       if (!/^[\w.-]+:\d{2,5}$/.test(a.host || '') || !/^\d{6}$/.test(String(a.code || ''))) throw new Error('Give the pairing address as ip:port and the 6 digit pairing code shown on the phone (Developer options > Wireless debugging > Pair device with pairing code).');
-      return (await adbExec(['pair', a.host, String(a.code)], { timeout: 30000 })).trim();
+      return await withLocalFallback(a.host, (h) => adbExec(['pair', h, String(a.code)], { timeout: 30000 }).then((x) => x.trim()), 'pairing');
     }
     if (act === 'connect' || act === 'disconnect') {
       const host = /:\d+$/.test(a.host || '') ? a.host : `${a.host}:5555`;
       if (!/^[\w.-]+:\d{2,5}$/.test(host)) throw new Error('Give the phone address like 192.168.1.20:5555 (Wireless debugging shows the exact IP and port).');
-      return (await adbExec([act, host], { timeout: 20000 })).trim() || 'Done.';
+      if (act === 'disconnect') return (await adbExec([act, host], { timeout: 20000 })).trim() || 'Done.';
+      return await withLocalFallback(host, (h) => adbExec([act, h], { timeout: 20000 }).then((x) => x.trim() || 'Done.'), 'connect');
     }
     const list = parseAdbDevices(await adbExec(['devices', '-l']));
     if (act === 'devices') return list.length ? list.map((d) => `${d.serial}  ${d.state}${d.model ? '  ' + d.model : ''}${d.wifi ? '  (wifi)' : '  (usb)'}${d.state === 'unauthorized' ? '  <- accept the "Allow USB debugging" prompt on the phone' : ''}`).join('\n') : ADB_HINT;
