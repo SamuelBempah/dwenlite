@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { doc, getDoc, onSnapshot, updateDoc } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { ArrowLeft, Check, Coins as CoinsIcon, ShieldCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { auth, db } from '../firebase';
+import { homeCall } from '../lib/homeClient';
 import DwenLogo from '../components/home/DwenLogo';
 
 const PACKS = [
@@ -16,47 +17,44 @@ const PACKS = [
 // Buy G coins inside Cogni. Coins keep Cogni going once the free allowance is used up. (Payments are in Ghana cedis, 1 G coin = 1 cedi.)
 export default function Coins() {
   const nav = useNavigate();
-  const key = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY;
-  const [user, setUser] = useState(null); const [balance, setBalance] = useState(null); const [email, setEmail] = useState('');
-  const [ready, setReady] = useState(false); const [busy, setBusy] = useState(false); const [custom, setCustom] = useState('');
+  const [user, setUser] = useState(null); const [balance, setBalance] = useState(null);
+  const [busy, setBusy] = useState(false); const [custom, setCustom] = useState('');
 
   useEffect(() => {
     let off = () => {};
     const stop = auth.onAuthStateChanged((u) => {
       off();
       if (!u) { nav('/login', { replace: true }); return; }
-      setUser(u); setEmail(u.email || '');
+      setUser(u);
       off = onSnapshot(doc(db, 'users', u.uid), (d) => setBalance(d.exists() ? d.data().gCoins || 0 : 0), () => {});
     });
     return () => { stop(); off(); };
   }, [nav]);
 
+  // coming back from the payment page: the server asks Paystack, and only then adds the coins
   useEffect(() => {
-    if (window.PaystackPop) { setReady(true); return undefined; }
-    const s = document.createElement('script'); s.src = 'https://js.paystack.co/v1/inline.js'; s.async = true;
-    s.onload = () => setReady(true); s.onerror = () => setReady(false);
-    document.body.appendChild(s);
-    return () => { try { document.body.removeChild(s); } catch { /* already gone */ } };
-  }, []);
+    const ref = new URLSearchParams(window.location.search).get('reference');
+    if (!ref || !user) return undefined;
+    let dead = false;
+    (async () => {
+      const t = toast.loading('Checking your payment...');
+      for (let i = 0; i < 6 && !dead; i++) {
+        try {
+          const r = await homeCall('pay_verify', { reference: ref });
+          if (r.ok) { toast.success(`Payment confirmed. ${r.coins} G coins added.`, { id: t }); window.history.replaceState({}, '', '/coins'); return; }
+          if (r.status === 'abandoned' || r.status === 'failed') { toast.error(r.error || 'The payment was not completed.', { id: t }); window.history.replaceState({}, '', '/coins'); return; }
+        } catch (e) { if (e.status === 404) { toast.error('We could not find that payment.', { id: t }); return; } }
+        await new Promise((x) => setTimeout(x, 2500));
+      }
+      toast.error('The payment has not been confirmed yet. If you were charged, the coins will appear within a few minutes.', { id: t, duration: 8000 });
+    })();
+    return () => { dead = true; };
+  }, [user]);
 
-  const credit = async (n) => {
-    const ref = doc(db, 'users', user.uid); const snap = await getDoc(ref);
-    if (!snap.exists()) throw new Error('Account not found.');
-    const d = snap.data();
-    await updateDoc(ref, { gCoins: (d.gCoins || 0) + n, purchasedGCoins: (d.purchasedGCoins || 0) + n });
-  };
-  const pay = (price, coins) => {
-    if (!key) { toast.error('Payments are not switched on for this site yet.'); return; }
-    if (!ready || !window.PaystackPop) { toast.error('The payment window did not load. Refresh and try again.'); return; }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast.error('Enter a valid email for your receipt.'); return; }
+  const pay = async (coins) => {
     setBusy(true);
-    try {
-      window.PaystackPop.setup({
-        key, email, amount: Math.round(price * 100), currency: 'GHS', ref: `GCOINS_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-        callback: (res) => { credit(coins).then(() => { toast.success(`Done. ${coins} G coins added. Reference ${res.reference}`); setCustom(''); }).catch((e) => toast.error(`Paid, but adding the coins failed: ${e.message}. Contact support with reference ${res.reference}.`)).finally(() => setBusy(false)); },
-        onClose: () => { toast('Payment cancelled.'); setBusy(false); },
-      }).openIframe();
-    } catch (e) { toast.error('Could not start the payment: ' + e.message); setBusy(false); }
+    try { const r = await homeCall('pay_start', { coins, returnUrl: `${window.location.origin}/coins` }); window.location.href = r.url; }
+    catch (e) { toast.error(e.message || 'Could not open the payment.'); setBusy(false); }
   };
   const c = Math.floor(Number(custom)); const customOk = c >= 5 && c <= 1000;
 
@@ -77,7 +75,7 @@ export default function Coins() {
         <h2 className="mb-3 mt-6 text-lg font-bold">Get more coins</h2>
         <div className="grid grid-cols-2 gap-3">
           {PACKS.map((p) => (
-            <button key={p.coins} disabled={busy} onClick={() => pay(p.price, p.coins)} className={`relative rounded-2xl border p-4 text-left transition hover:border-violet-400 disabled:opacity-60 ${p.popular ? 'border-violet-500/60 bg-violet-500/10' : 'border-white/10 bg-slate-900/70'}`}>
+            <button key={p.coins} disabled={busy} onClick={() => pay(p.coins)} className={`relative rounded-2xl border p-4 text-left transition hover:border-violet-400 disabled:opacity-60 ${p.popular ? 'border-violet-500/60 bg-violet-500/10' : 'border-white/10 bg-slate-900/70'}`}>
               {p.popular && <span className="absolute -top-2 right-3 rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-semibold">Popular</span>}
               <p className="text-2xl font-extrabold text-amber-200">{p.coins}</p><p className="text-xs text-slate-400">G coins</p>
               <p className="mt-2 text-sm font-semibold">₵{p.price}</p>
@@ -88,18 +86,14 @@ export default function Coins() {
           <label className="block text-xs text-slate-400">Or choose your own amount (5 to 1000 coins)
             <div className="mt-1 flex gap-2">
               <input inputMode="numeric" value={custom} onChange={(e) => setCustom(e.target.value.replace(/\D/g, '').slice(0, 4))} placeholder="e.g. 15" className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-white outline-none focus:border-violet-500" />
-              <button disabled={busy || !customOk} onClick={() => pay(c, c)} className="shrink-0 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold hover:bg-violet-500 disabled:opacity-40">{customOk ? `Pay ₵${c}` : 'Pay'}</button>
+              <button disabled={busy || !customOk} onClick={() => pay(c)} className="shrink-0 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold hover:bg-violet-500 disabled:opacity-40">{customOk ? `Pay ₵${c}` : 'Pay'}</button>
             </div>
           </label>
-          <label className="mt-3 block text-xs text-slate-400">Email for your receipt
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-sm text-white outline-none focus:border-violet-500" />
-          </label>
         </div>
-        {!key && <p className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-100">Payments are not switched on for this site yet.</p>}
         <ul className="mt-5 space-y-2 text-xs text-slate-400">
-          <li className="flex items-start gap-2"><Check size={14} className="mt-0.5 shrink-0 text-emerald-400" /> 1 G coin costs ₵1. Pay by card or mobile money through Paystack.</li>
+          <li className="flex items-start gap-2"><Check size={14} className="mt-0.5 shrink-0 text-emerald-400" /> 1 G coin costs ₵1. Pay by card or mobile money through Paystack. You'll be taken to their secure page and brought back.</li>
           <li className="flex items-start gap-2"><Check size={14} className="mt-0.5 shrink-0 text-emerald-400" /> Your Dwenlite coins and Cogni coins are the same balance.</li>
-          <li className="flex items-start gap-2"><ShieldCheck size={14} className="mt-0.5 shrink-0 text-emerald-400" /> Your card details go straight to Paystack. Cogni never sees them.</li>
+          <li className="flex items-start gap-2"><ShieldCheck size={14} className="mt-0.5 shrink-0 text-emerald-400" /> Your card details go straight to Paystack. Cogni never sees them, and coins are only added after Paystack confirms the payment.</li>
         </ul>
       </div>
     </div>

@@ -1,8 +1,8 @@
 import { useNavigate, Link } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import { auth, db } from '../firebase';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import toast from 'react-hot-toast';
+import { homeCall } from '../lib/homeClient';
 import { motion } from 'framer-motion';
 import { 
   Coins, CreditCard, ArrowLeft, LogOut, LayoutDashboard, 
@@ -18,7 +18,7 @@ function BuyCoins() {
   const [loading, setLoading] = useState(false);
   const [selectedAmount, setSelectedAmount] = useState(null);
   const [currentUser, setCurrentUser] = useState(null);
-  const [paystackReady, setPaystackReady] = useState(false);
+  const [paystackReady] = useState(true); // the checkout is opened by the server, nothing to load here
   const [currency, setCurrency] = useState({ symbol: '₵', code: 'GHS', rate: 1 }); // Default to GHS
 
   // Enhanced with 'popular' flag for the new UI, but keeping values identical
@@ -29,7 +29,6 @@ function BuyCoins() {
     { gCoins: 50, amount: 50, popular: false },
   ];
   
-  const paystackPublicKey = import.meta.env.VITE_PAYSTACK_PUBLIC_KEY;
 
   // Static exchange rates (GHS to other currencies, approximate as of 2025)
   const currencyMap = {
@@ -48,7 +47,6 @@ function BuyCoins() {
   // Load Paystack script, auth state, and detect user country (Restored exact useEffect)
   useEffect(() => {
     console.log('Environment variables:', import.meta.env);
-    console.log('Paystack Public Key:', paystackPublicKey);
     const unsubscribe = auth.onAuthStateChanged(user => {
       if (user) {
         console.log('User authenticated:', user.email);
@@ -76,109 +74,48 @@ function BuyCoins() {
         setCurrency(currencyMap['GH']); // Fallback to GHS
       });
 
-    const script = document.createElement('script');
-    script.src = 'https://js.paystack.co/v1/inline.js';
-    script.async = true;
-    script.onload = () => {
-      console.log('Paystack SDK loaded successfully');
-      setPaystackReady(true);
-    };
-    script.onerror = () => {
-      console.error('Failed to load Paystack SDK');
-      toast.error('Failed to load payment system. Please refresh and try again.');
-      setPaystackReady(false);
-    };
-    document.body.appendChild(script);
 
     return () => {
       console.log('Cleaning up Paystack script and auth listener');
-      document.body.removeChild(script);
       unsubscribe();
     };
-  }, [navigate, paystackPublicKey]);
+  }, [navigate]);
 
   const validateEmail = (email) => {
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     return emailRegex.test(email);
   };
 
-  const updateUserGCoins = async (userId, additionalCoins) => {
+  // The server opens the payment and, once Paystack confirms it, adds the coins. Nothing is added by this page.
+  const handlePaystackPayment = async (amount, gCoins) => {
     try {
-      console.log('Updating G_COINS for user:', userId, 'with coins:', additionalCoins);
-      const userRef = doc(db, 'users', userId);
-      const userSnap = await getDoc(userRef);
-      if (!userSnap.exists()) {
-        throw new Error('User document not found.');
+      const r = await homeCall('pay_start', { coins: gCoins, returnUrl: `${window.location.origin}/buy-coins` });
+      window.location.href = r.url;
+    } catch (err) {
+      toast.error(err.message || 'Could not open the payment.');
+      setLoading(false);
+    }
+  };
+
+  // coming back from the payment page: ask the server to confirm it
+  useEffect(() => {
+    const ref = new URLSearchParams(window.location.search).get('reference');
+    if (!ref || !currentUser) return undefined;
+    let dead = false;
+    (async () => {
+      const t = toast.loading('Checking your payment...');
+      for (let i = 0; i < 6 && !dead; i++) {
+        try {
+          const r = await homeCall('pay_verify', { reference: ref });
+          if (r.ok) { toast.success(`Payment confirmed. ${r.coins} G_COINS added.`, { id: t }); window.history.replaceState({}, '', '/buy-coins'); return; }
+          if (r.status === 'abandoned' || r.status === 'failed') { toast.error(r.error || 'The payment was not completed.', { id: t }); window.history.replaceState({}, '', '/buy-coins'); return; }
+        } catch (e) { if (e.status === 404) { toast.error('We could not find that payment.', { id: t }); return; } }
+        await new Promise((x) => setTimeout(x, 2500));
       }
-      const currentData = userSnap.data();
-      const currentGCoins = currentData.gCoins || 0;
-      const currentPurchasedGCoins = currentData.purchasedGCoins || 0; // Ensure field exists
-      await updateDoc(userRef, { 
-        gCoins: currentGCoins + additionalCoins,
-        purchasedGCoins: currentPurchasedGCoins + additionalCoins // Increment purchased G_COINS
-      });
-      console.log('G_COINS updated successfully');
-    } catch (err) {
-      console.error('Update G_COINS error:', err);
-      throw new Error(`Failed to update G_COINS: ${err.message}`);
-    }
-  };
-
-  const handlePaystackPayment = (amount, gCoins, email) => {
-    console.log('Attempting Paystack payment:', { amount, gCoins, email, paystackReady, paystackPublicKey });
-    
-    // Using the specific error handling from old code
-    if (!paystackPublicKey) {
-      console.error('Paystack public key is missing');
-      toast.error('Payment configuration error. Please contact support.');
-      setLoading(false);
-      return;
-    }
-
-    if (!paystackReady || !window.PaystackPop) {
-      console.error('Paystack SDK not ready or not loaded');
-      toast.error('Payment system not loaded. Please refresh and try again.');
-      setLoading(false);
-      return;
-    }
-
-    try {
-      const handler = window.PaystackPop.setup({
-        key: paystackPublicKey,
-        email,
-        amount: Math.round(amount * 100), // Convert GHS to pesewas
-        currency: 'GHS', // Fixed to GHS
-        ref: `GCOINS_${Math.floor(Math.random() * 1000000)}`,
-        callback: (response) => {
-          console.log('Paystack payment response:', response);
-          updateUserGCoins(currentUser.uid, gCoins)
-            .then(() => {
-              toast.success(`Payment successful! Purchased ${gCoins} G_COINS. Reference: ${response.reference}`);
-              setLoading(false);
-              setGCoinsAmount('');
-              setSelectedAmount(null);
-            })
-            .catch(err => {
-              console.error('Payment callback error:', err);
-              toast.error(`Failed to update G_COINS: ${err.message}`);
-              setLoading(false);
-            });
-        },
-        onClose: () => {
-          console.log('Paystack payment window closed');
-          toast.error('Payment cancelled.');
-          setLoading(false);
-          setSelectedAmount(null);
-        },
-      });
-      console.log('Opening Paystack iframe');
-      handler.openIframe();
-    } catch (err) {
-      console.error('Paystack payment initiation error:', err.message, err.stack);
-      toast.error('Failed to initiate payment: ' + err.message);
-      setLoading(false);
-    }
-  };
+      toast.error('The payment has not been confirmed yet. If you were charged, the coins will appear within a few minutes.', { id: t, duration: 8000 });
+    })();
+    return () => { dead = true; };
+  }, [currentUser]);
 
   const handlePurchase = (amount, gCoins, email) => {
     console.log('Handling purchase:', { amount, gCoins, email });
@@ -190,7 +127,7 @@ function BuyCoins() {
       return;
     }
     // Use original GHS amount for payment
-    handlePaystackPayment(amount, gCoins, email);
+    handlePaystackPayment(amount, gCoins);
   };
 
   const handleCustomPurchase = () => {

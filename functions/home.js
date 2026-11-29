@@ -135,7 +135,7 @@ const normEmail = (e) => {
   return m ? `${m[1].split("+")[0].replace(/\./g, "")}@gmail.com` : x;
 };
 
-function create({ admin, db, logger, axios, cors, onRequest, onSchedule, onTaskDispatched, enqueueTask, webpush, defineString, DEEPSEEK_API_KEY, ADMIN_EMAILS, admins, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET }) {
+function create({ admin, db, logger, axios, cors, onRequest, onSchedule, onTaskDispatched, enqueueTask, webpush, defineString, DEEPSEEK_API_KEY, PAYSTACK_SECRET_KEY, ADMIN_EMAILS, admins, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET }) {
   const adminsApi = admins || require("./admins").create({ db, ADMIN_EMAILS });
   const JOB_POLL_MS = 400;
   const fastAt = new Map(); // deviceId -> when the computer was last told to listen closely
@@ -143,7 +143,7 @@ function create({ admin, db, logger, axios, cors, onRequest, onSchedule, onTaskD
 
   // Anyone signed in may use Home (no admin list). To protect the AI budget each person gets a daily allowance.
   const SERVER_TOOLS = new Set(["journal", "routine", "reminder", "todo", "project_note", "suggest_memory", "notify_phone", "run_when_online"]);
-const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30, bgtask: 25, chatsave: 400 };
+const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30, bgtask: 25, chatsave: 400 };
   // Admins (ADMIN_EMAILS) have no limits anywhere in Home.
   const isAdminDecoded = (decoded) => adminsApi.isAdmin(decoded);
   const adminCache = new Map(); // uid -> { yes, at }
@@ -242,6 +242,25 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
     high: { name: "High", blurb: "Checks its work and tries alternatives", mult: 1.8, hint: "EFFORT: HIGH. Work carefully. Plan first, double-check every important result, verify that actions really worked, and try another approach if something looks off before you answer." },
   };
   const pickModel = (id) => MODELS[id] ? id : "standard"; const pickEffort = (id) => EFFORTS[id] ? id : "medium";
+
+  // ---- buying G coins: the server opens the payment, asks Paystack whether it was really paid, and only then adds the coins ----
+  const COIN_MIN = 5, COIN_MAX = 1000; // 1 G coin costs 1 Ghana cedi
+  const paystackKey = () => real((PAYSTACK_SECRET_KEY && PAYSTACK_SECRET_KEY.value && PAYSTACK_SECRET_KEY.value()) || "");
+  const paystack = (method, path, data) => axios({ method, url: `https://api.paystack.co${path}`, headers: { Authorization: `Bearer ${paystackKey()}`, "Content-Type": "application/json" }, ...(data ? { data } : {}), timeout: 20000 });
+  const returnOk = (u) => /^https:\/\/(cogni\.dwenlite\.space|www\.dwenlite\.space|dwenlite\.space)(\/[^\s]*)?$/.test(String(u)) || /^http:\/\/localhost(:\d+)?(\/[^\s]*)?$/.test(String(u));
+  async function creditPayment(reference, tx) { // tx is what Paystack says about the payment; it adds the coins once, however many times this is called
+    const pref = db.collection("payments").doc(reference);
+    return db.runTransaction(async (t) => {
+      const pd = await t.get(pref); if (!pd.exists) return { ok: false, why: "unknown payment" };
+      const p = pd.data(); if (p.status === "credited") return { ok: true, coins: p.coins, already: true };
+      if (!tx || tx.status !== "success" || Number(tx.amount) !== p.coins * 100 || String(tx.currency || "").toUpperCase() !== "GHS" || (tx.metadata && tx.metadata.uid && tx.metadata.uid !== p.uid)) return { ok: false, why: "not paid", status: tx && tx.status };
+      const uref = db.collection("users").doc(p.uid); const ud = await t.get(uref); const x = ud.exists ? ud.data() : {};
+      const balance = (Number(x.gCoins) || 0) + p.coins;
+      t.set(uref, { gCoins: balance, purchasedGCoins: (Number(x.purchasedGCoins) || 0) + p.coins }, { merge: true });
+      t.update(pref, { status: "credited", creditedAt: Date.now(), paystackId: (tx && tx.id) || null });
+      return { ok: true, coins: p.coins, balance };
+    });
+  }
   const web = require("./web").create({ axios, logger });
   const googleApi = require("./google").create({ axios });
   const hash = (t) => crypto.createHash("sha256").update(String(t)).digest("hex");
@@ -1256,7 +1275,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
 
   const hookBase = process.env.HOME_API_URL || "https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi";
   const homeApi = onRequest(
-    { timeoutSeconds: 300, memory: "512MiB", maxInstances: 5, secrets: [DEEPSEEK_API_KEY] },
+    { timeoutSeconds: 300, memory: "512MiB", maxInstances: 5, secrets: [DEEPSEEK_API_KEY, PAYSTACK_SECRET_KEY].filter(Boolean) },
     (req, res) => {
       cors(req, res, async () => {
         if (req.method === "OPTIONS") {
@@ -1282,6 +1301,14 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
         }
         const isHook = req.method === "GET" && String((req.query || {}).action || "") === "hook_fire";
         if (req.method !== "POST" && !isHook) return res.status(405).send("Method Not Allowed");
+        if (req.get("x-paystack-signature")) { // Paystack tells us a payment went through (set this address as the webhook in the Paystack dashboard)
+          const key = paystackKey(); const given = String(req.get("x-paystack-signature"));
+          const sig = key ? crypto.createHmac("sha512", key).update(req.rawBody || Buffer.from(JSON.stringify(req.body || {}))).digest("hex") : "";
+          if (!key || sig.length !== given.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(given))) return res.status(401).send("bad signature");
+          const ev = req.body || {};
+          if (ev.event === "charge.success" && ev.data && ev.data.reference) { try { await creditPayment(String(ev.data.reference), ev.data); } catch (e) { logger.error("webhook credit failed", e.message); return res.status(500).send("retry"); } }
+          return res.status(200).send("ok");
+        }
         const body = isHook ? { ...(req.query || {}) } : { ...(req.query && req.query.action === "hook_fire" ? req.query : {}), ...(req.body || {}) };
         const action = String(body.action || "");
 
@@ -1955,6 +1982,32 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
               await db.collection("coinAdjustments").doc().set({ at: Date.now(), by: me.email || uid, target, mode, amount, before: out.before, after: out.after, note: clip(body.note, 200) });
               return res.status(200).json(out);
             }
+          }
+          if (action === "pay_start") { // opens a Paystack checkout for a number of G coins
+            const coins = Math.floor(Number(body.coins));
+            if (!paystackKey()) return res.status(503).json({ error: "Payments are not switched on yet." });
+            if (!Number.isFinite(coins) || coins < COIN_MIN || coins > COIN_MAX) return res.status(400).json({ error: `Choose between ${COIN_MIN} and ${COIN_MAX} G coins.` });
+            if (!decoded.email) return res.status(400).json({ error: "Your account needs an email address to pay." });
+            if (!(await capUsage(uid, "pay"))) return res.status(429).json({ error: "Too many payment attempts today. Try again tomorrow." });
+            const back = returnOk(body.returnUrl) ? String(body.returnUrl) : "https://cogni.dwenlite.space/coins";
+            const reference = `GC_${uid.slice(0, 6)}_${Date.now()}_${crypto.randomBytes(4).toString("hex")}`;
+            try {
+              const r = await paystack("post", "/transaction/initialize", { email: decoded.email, amount: coins * 100, currency: "GHS", reference, callback_url: back, metadata: { uid, coins } });
+              const d = r.data && r.data.data; if (!d || !d.authorization_url) throw new Error("no link");
+              await db.collection("payments").doc(reference).set({ uid, coins, status: "pending", createdAt: Date.now() });
+              return res.status(200).json({ url: d.authorization_url, reference });
+            } catch (e) { logger.error("pay_start failed", e.message); return res.status(502).json({ error: "Could not open the payment. Try again in a moment." }); }
+          }
+          if (action === "pay_verify") { // after paying: ask Paystack, then add the coins
+            const reference = String(body.reference || "");
+            if (!/^[\w-]{8,80}$/.test(reference)) return res.status(400).json({ error: "Bad payment reference." });
+            const pd = await db.collection("payments").doc(reference).get();
+            if (!pd.exists || pd.data().uid !== uid) return res.status(404).json({ error: "No such payment." });
+            if (pd.data().status === "credited") return res.status(200).json({ ok: true, coins: pd.data().coins, already: true });
+            let tx; try { tx = (await paystack("get", `/transaction/verify/${encodeURIComponent(reference)}`)).data.data; } catch (e) { return res.status(502).json({ error: "Could not check the payment. Try again in a moment." }); }
+            const out = await creditPayment(reference, tx);
+            if (!out.ok) return res.status(200).json({ ok: false, status: out.status || out.why, error: out.status === "abandoned" || out.status === "failed" ? "The payment was not completed." : "The payment has not been confirmed yet." });
+            return res.status(200).json(out);
           }
           if (action === "models_get") return res.status(200).json({ models: Object.entries(MODELS).map(([id, m]) => ({ id, name: m.name, under: m.under, blurb: m.blurb, mult: m.mult })), efforts: Object.entries(EFFORTS).map(([id, e]) => ({ id, name: e.name, blurb: e.blurb, mult: e.mult })) });
           if (action === "usage_get") return res.status(200).json(await usageState(uid));

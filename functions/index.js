@@ -11,6 +11,7 @@ const db = admin.firestore();
 
 // Set with: firebase functions:secrets:set DEEPSEEK_API_KEY
 const DEEPSEEK_API_KEY = defineSecret("DEEPSEEK_API_KEY");
+const PAYSTACK_SECRET_KEY = defineSecret("PAYSTACK_SECRET_KEY"); // set with: firebase functions:secrets:set PAYSTACK_SECRET_KEY (the key that starts with sk_)
 // Comma separated emails allowed to open the usage dashboard. Put ADMIN_EMAILS=you@example.com in functions/.env
 const ADMIN_EMAILS = defineString("ADMIN_EMAILS", { default: "" });
 // Optional: lets routines read Gmail, Calendar and Drive while you are away. Put these two lines in functions/.env
@@ -723,7 +724,7 @@ const { onTaskDispatched } = require("firebase-functions/v2/tasks");
 const homeParts = require("./home").create({ admin, db, logger, axios, cors, onRequest, onSchedule, onTaskDispatched,
   // hands a task to a queue that runs it on its own, so it keeps going when the page is closed
   enqueueTask: async (data) => { const { getFunctions } = require("firebase-admin/functions"); await getFunctions().taskQueue("runTaskWorker").enqueue(data, { dispatchDeadlineSeconds: 540 }); },
-  defineString, DEEPSEEK_API_KEY, ADMIN_EMAILS, admins, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET });
+  defineString, DEEPSEEK_API_KEY, PAYSTACK_SECRET_KEY, ADMIN_EMAILS, admins, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET });
 exports.homeApi = homeParts.homeApi;
 exports.homeReminderTick = homeParts.homeReminderTick; // sends reminders every minute
 exports.homeScheduler = homeParts.homeScheduler; // runs saved routines every 5 minutes
