@@ -1916,6 +1916,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
           if (action === "chat") {
             const messages = cleanMessages(Array.isArray(body.messages) ? body.messages : []);
             if (!messages.length) return res.status(400).json({ error: "Nothing to answer." });
+            if (!(await uidIsAdmin(uid))) { const ac = (await getSettings(uid)).autoCoins === true || body.useCoins === true; if (!(await canStart(uid, ac))) return res.status(402).json({ error: limitMessage(await usageState(uid)), code: "usage_limit" }); await charge(uid, 8, { coins: ac }); } // the page's own fallback is metered too (a flat amount per reply)
             const devices = (Array.isArray(body.devices) ? body.devices : []).slice(0, 10)
               .map((d) => `- ${clip(d.name, 60)} (id ${clip(d.id, 40)}, ${d.online ? "ONLINE" : "offline"}${d.platform ? ", " + clip(d.platform, 20) : ""}${d.caps ? ", shell " + (d.caps.shell ? "allowed" : "NOT allowed") + ", screen/mouse/keyboard " + (d.caps.gui ? "allowed" : "NOT allowed") : ""})`).join("\n") || "- none connected yet";
             let memory = "";
