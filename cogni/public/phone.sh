@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/sh
 # Cogni on an Android phone. Run this inside Termux (install Termux from F-Droid, not the Play Store):
-#   curl -fsSL https://cogni.dwenlite.space/phone.sh | sh -s -- ABCD-EFGH
+#   curl -fsSL https://cogni.dwenlite.space/p | sh        (it asks for the code)
 # It installs the helper for Termux only (no root), keeps it running, and lets Cogni control THIS phone through the phone's own Wireless debugging.
 set -eu
 

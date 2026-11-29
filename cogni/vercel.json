@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/p",
+      "destination": "/phone.sh"
+    },
+    {
       "source": "/Dwenlite-Setup.exe",
       "destination": "https://www.dwenlite.space/Dwenlite-Setup.exe"
     },
@@ -10,6 +14,19 @@
     }
   ],
   "headers": [
+    {
+      "source": "/p",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "text/plain; charset=utf-8"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    },
     {
       "source": "/install.sh",
       "headers": [

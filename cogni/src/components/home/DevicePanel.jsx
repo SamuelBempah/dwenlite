@@ -8,7 +8,8 @@ import { sleep } from '../../lib/homeTimer';
 // Pair a computer: create it here, then run the small agent on that computer with the shown command.
 const winOneLine = () => `& ([scriptblock]::Create((irm ${window.location.origin}/get.ps1)))`; // it asks for the code
 const unixOneLine = () => `curl -fsSL ${window.location.origin}/install.sh | sh`; // it asks for the code
-const phoneOneLine = () => `curl -fsSL ${window.location.origin}/phone.sh | sh`; // for Termux on an Android phone; it asks for the code
+const phoneOneLine = () => `curl -fsL ${window.location.host}/p | sh`; // for Termux on an Android phone; it asks for the code (/p is a short address for phone.sh)
+const TERMUX_APK = 'https://f-droid.org/repo/com.termux_1002.apk';
 
 // A small copy icon: tap it and the text is on the clipboard (the icon turns into a tick for a moment)
 function CopyIcon({ text, label = 'Copy' }) {
@@ -37,6 +38,18 @@ function AntivirusNote() {
   );
 }
 
+
+// A command on ONE line that never wraps: it scrolls sideways if the screen is narrow, and a big Copy button sits under it
+function CommandBox({ text, label = 'Copy the command' }) {
+  const [done, setDone] = useState(false);
+  const copy = async () => { try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1800); } catch { toast.error('Press and hold the command to copy it.'); } };
+  return (
+    <div className="mt-2">
+      <div className="overflow-x-auto rounded-lg bg-black/60 px-3 py-3"><code className="block select-all whitespace-nowrap font-mono text-[11px] text-slate-100 sm:text-[12px]">{text}</code></div>
+      <button type="button" onClick={copy} className={`mt-2 flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold transition-colors ${done ? 'bg-emerald-600 text-white' : 'bg-violet-600 text-white hover:bg-violet-500'}`}>{done ? <><Check size={16} /> Copied</> : <><Copy size={16} /> {label}</>}</button>
+    </div>
+  );
+}
 
 // A phone that runs the helper (in Termux) can control ITSELF through its own Wireless debugging. This walks through pairing it.
 function PhoneSelf({ device }) {
@@ -251,7 +264,7 @@ export default function DevicePanel({ devices, reload, onClose }) {
                           <li>Copy the line below, paste it into PowerShell (right-click pastes) and press Enter.</li>
                           <li>When it asks for the code, paste it and press Enter. That is all. Nothing is downloaded to double-click, so Windows shows no warning.</li>
                         </ol>
-                        <div className="mt-2 flex items-center gap-2 rounded-lg bg-black/50 p-2.5"><p className="min-w-0 flex-1 select-all break-all font-mono text-[11px] text-slate-200" data-testid="win-command">{winOneLine()}</p><CopyIcon text={winOneLine()} label="Copy the command" /></div>
+                        <CommandBox text={winOneLine()} />
                       </div>
                       <p className="text-xs text-slate-500">It runs quietly in the background, starts when you sign in, keeps itself up to date, and shows a small icon near the clock. Press Ctrl+Alt+D there to ask Dwenlite something from anywhere. To remove it later: Settings, Apps, Dwenlite.</p>
                       <details className="text-xs text-slate-400"><summary className="cursor-pointer text-slate-300">Prefer a normal installer?</summary>
@@ -261,15 +274,22 @@ export default function DevicePanel({ devices, reload, onClose }) {
                     </>
                   )}
                   {osPick === 'phone' && (
-                    <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3">
-                      <ol className="list-decimal space-y-1.5 pl-5 text-xs text-slate-300">
-                        <li>On the phone, install <b>Termux</b> from <b>F-Droid</b> (f-droid.org). Do not use the Play Store copy, it is out of date.</li>
-                        <li>Open Termux, copy the line below, paste it in and press Enter. It installs what it needs and takes about a minute.</li>
-                        <li>When it asks for the code, paste it (the copy icon above copies it) and press Enter.</li>
-                        <li>Then tap <b>Control</b> next to the phone in this list and follow the Wireless debugging steps. That lets Cogni tap, type and read the phone's screen.</li>
-                      </ol>
-                      <div className="mt-2 flex items-center gap-2 rounded-lg bg-black/50 p-2.5"><p className="min-w-0 flex-1 select-all break-all font-mono text-[11px] text-slate-200">{phoneOneLine()}</p><CopyIcon text={phoneOneLine()} label="Copy the line" /></div>
-                      <p className="mt-2 text-xs text-slate-400">Good to know: it works while the phone is on Wi-Fi with Termux running. In Android's battery settings set Termux to Unrestricted. Install the Termux:Boot app too if you want it to start again after a restart.</p>
+                    <div className="space-y-3 rounded-xl border border-white/10 bg-slate-950/60 p-3 text-sm">
+                      <div>
+                        <p className="text-xs font-semibold text-white">Step 1. Install Termux on the phone</p>
+                        <a href={TERMUX_APK} className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-white py-3 text-sm font-semibold text-slate-900 hover:bg-slate-200" data-testid="termux-apk"><Download size={16} /> Download Termux (APK)</a>
+                        <p className="mt-1.5 text-xs text-slate-400">Open the downloaded file to install it. If Android says it is blocked, tap <b>Settings</b>, allow your browser to install apps, then open the file again. The Play Store copy of Termux is out of date, so use this one. Link not working? Get it from <a className="text-violet-300 underline" href="https://f-droid.org/packages/com.termux/" target="_blank" rel="noreferrer">f-droid.org/packages/com.termux</a>.</p>
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold text-white">Step 2. Paste this in Termux</p>
+                        <p className="mt-1 text-xs text-slate-400">Open Termux, paste the line, press Enter. It installs what it needs (about a minute). When it asks for the code, paste the code from above.</p>
+                        <CommandBox text={phoneOneLine()} />
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold text-white">Step 3. Let Cogni control the screen</p>
+                        <p className="mt-1 text-xs text-slate-400">Come back here, tap <b>Control</b> next to the phone in your devices list, and follow the Wireless debugging steps. That lets Cogni tap, type and read the screen.</p>
+                      </div>
+                      <p className="text-xs text-slate-500">Good to know: it works while the phone is on Wi-Fi with Termux running. In Android's battery settings set Termux to Unrestricted. Install the Termux:Boot app too if you want it to start again after a restart.</p>
                     </div>
                   )}
                   {osPick !== 'windows' && osPick !== 'phone' && (
@@ -278,7 +298,7 @@ export default function DevicePanel({ devices, reload, onClose }) {
                         <li>Open the <b>Terminal</b> on that {osPick === 'mac' ? 'Mac' : 'Linux computer'}.</li>
                         <li>Copy the line below, paste it into the Terminal and press Enter. It installs for you only, starts when you log in, and keeps itself up to date. It needs Node.js 22 or newer.</li>
                       </ol>
-                      <div className="mt-2 flex items-center gap-2 rounded-lg bg-black/50 p-2.5"><p className="min-w-0 flex-1 select-all break-all font-mono text-[11px] text-slate-200" data-testid="mac-linux-command">{unixOneLine()}</p><CopyIcon text={unixOneLine()} label="Copy the command" /></div>
+                      <CommandBox text={unixOneLine()} />
                       <p className="mt-2 text-xs text-slate-400">When it asks for the code, paste it (the copy icon above copies it) and press Enter.</p>
                     </div>
                   )}
