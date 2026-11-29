@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.26.0';
+export const VERSION = '2.27.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -102,7 +102,8 @@ function run(cmd, args, { timeout = 30000, input } = {}) {
     if (input) p.stdin.end(input);
   });
 }
-const have = async (cmd) => { try { await run(IS_WIN ? 'where' : 'which', [cmd], { timeout: 5000 }); return true; } catch { return false; } };
+const onPath = (cmd) => { const exts = IS_WIN ? ['.exe', '.cmd', '.bat', ''] : ['']; const dirs = [...String(process.env.PATH || '').split(path.delimiter), process.env.PREFIX ? path.join(process.env.PREFIX, 'bin') : '', '/data/data/com.termux/files/usr/bin'].filter(Boolean); for (const d of dirs) for (const e of exts) { try { if (fs.existsSync(path.join(d, cmd + e))) return true; } catch { /* ignore */ } } return false; };
+const have = async (cmd) => { if (onPath(cmd)) return true; try { await run(IS_WIN ? 'where' : 'which', [cmd], { timeout: 5000 }); return true; } catch { return false; } };
 
 // ----------------------------------------------------------------------------- safety rails
 // Commands that are refused no matter who asks (they can wreck a computer or run unreviewed downloads). Cannot be bypassed from chat.
@@ -1674,6 +1675,8 @@ export function createAgent(opts) {
     const exe = IS_WIN ? 'adb.exe' : 'adb';
     const cands = [process.env.DWENLITE_ADB, path.join(root, 'platform-tools', exe), IS_WIN ? path.join(process.env.LOCALAPPDATA || '', 'Android', 'Sdk', 'platform-tools', exe) : '', IS_MAC ? path.join(os.homedir(), 'Library/Android/sdk/platform-tools/adb') : '', '/usr/bin/adb', '/usr/local/bin/adb'];
     for (const c of cands) if (c && fs.existsSync(c)) { adbPath = c; return c; }
+    if (process.env.PREFIX && fs.existsSync(path.join(process.env.PREFIX, 'bin', 'adb'))) { adbPath = path.join(process.env.PREFIX, 'bin', 'adb'); return adbPath; }
+    if (fs.existsSync('/data/data/com.termux/files/usr/bin/adb')) { adbPath = '/data/data/com.termux/files/usr/bin/adb'; return adbPath; }
     if (await have('adb')) { adbPath = 'adb'; return 'adb'; }
     return '';
   }
