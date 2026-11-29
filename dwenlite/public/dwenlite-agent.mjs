@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.27.0';
+export const VERSION = '2.27.1';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1700,7 +1700,7 @@ export function createAgent(opts) {
       adbPath = ''; if (!(await findAdb())) throw new Error('The download finished but adb was not found.');
       return `Android tools installed in ${path.join(root, 'platform-tools')}. ${(await adbExec(['version'])).split('\n')[0]}`;
     }
-    if (!(await findAdb())) throw new Error(IS_PHONE ? adbSetupHint('android') : 'adb (Android Debug Bridge) is not installed on this computer. Run the android tool with action "setup" to download it, or install Android platform-tools.');
+    if (!(await findAdb())) throw new Error(IS_PHONE ? `${adbSetupHint('android')} (helper ${VERSION}; looked in ${process.env.PREFIX || '(no PREFIX)'}/bin and PATH)` : 'adb (Android Debug Bridge) is not installed on this computer. Run the android tool with action "setup" to download it, or install Android platform-tools.');
     if (act === 'pair') {
       if (!/^[\w.-]+:\d{2,5}$/.test(a.host || '') || !/^\d{6}$/.test(String(a.code || ''))) throw new Error('Give the pairing address as ip:port and the 6 digit pairing code shown on the phone (Developer options > Wireless debugging > Pair device with pairing code).');
       return (await adbExec(['pair', a.host, String(a.code)], { timeout: 30000 })).trim();
