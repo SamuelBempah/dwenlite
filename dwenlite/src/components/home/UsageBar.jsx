@@ -8,7 +8,7 @@ const left = (t) => { const m = Math.max(1, Math.round((t - Date.now()) / 60000)
 export default function UsageBar({ refreshKey }) {
   const [u, setU] = useState(null); const [open, setOpen] = useState(false); const box = useRef(null);
   const load = useCallback(() => homeCall('usage_get').then(setU).catch(() => {}), []);
-  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load, refreshKey]);
+  useEffect(() => { load(); const t = setInterval(load, refreshKey ? 4000 : 30000); return () => clearInterval(t); }, [load, refreshKey]); // quicker while a task is running
   useEffect(() => {
     if (!open) return undefined;
     const close = (e) => { if (box.current && !box.current.contains(e.target)) setOpen(false); };

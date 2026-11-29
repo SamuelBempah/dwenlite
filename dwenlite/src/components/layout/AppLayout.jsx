@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { auth, db } from '../../firebase';
 import StreakChip from '../StreakChip';
 import { useIsOwner, useIsAdmin } from '../../lib/homeClient';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { 
   Menu, X, LayoutDashboard, GraduationCap, 
   HelpCircle, Coins, LogOut, User, Sparkles, Home, BarChart3
@@ -34,12 +34,12 @@ const AppLayout = ({ children }) => {
   }, [location.pathname]);
 
   // Fetch G-Coins
+  // live: the number changes the moment coins are spent or added, with no reload
   useEffect(() => {
-    if (currentUser?.uid) {
-      getDoc(doc(db, 'users', currentUser.uid)).then(snap => {
-        if (snap.exists()) setGCoins(snap.data().gCoins || 0);
-      }).catch(console.error);
-    }
+    if (!currentUser?.uid) return undefined;
+    return onSnapshot(doc(db, 'users', currentUser.uid), (snap) => {
+      if (snap.exists()) setGCoins(snap.data().gCoins || 0);
+    }, console.error);
   }, [currentUser]);
 
   const handleLogout = () => {
