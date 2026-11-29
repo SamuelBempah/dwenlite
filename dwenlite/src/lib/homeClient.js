@@ -12,7 +12,7 @@ async function headers() {
 export async function homeCall(action, body = {}) {
   const res = await fetch(HOME_URL, { method: 'POST', headers: await headers(), body: JSON.stringify({ action, ...body }) });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) { const e = new Error(j.error || `Request failed (${res.status})`); e.status = res.status; e.code = j.code; throw e; }
+  if (!res.ok) { const e = new Error(j.error || `Request failed (${res.status})`); e.status = res.status; e.code = j.code; e.data = j; throw e; }
   return j;
 }
 

@@ -169,6 +169,49 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
       return true;
     });
   }
+
+  // ---- usage meter for normal users: a bar that refills every few hours, then G coins; priced from what the AI really costs us ----
+  const PRICING = { windowHours: 5, freePerWindow: 60, freePerDay: 150, pointsPerCoin: 60, usdPerPoint: 0.0002, maxTasks: 2 };
+  const RATES = { input: 0.28 / 1e6, cached: 0.028 / 1e6, output: 0.42 / 1e6 }; // DeepSeek, US dollars per token
+  let pricingMemo = { at: 0, v: PRICING };
+  async function pricing() {
+    if (Date.now() - pricingMemo.at < 60000) return pricingMemo.v;
+    let v = { ...PRICING };
+    try { const d = await db.collection("homeUsage").doc("pricing").get(); if (d.exists) for (const k of Object.keys(PRICING)) { const n = Number(d.data()[k]); if (n > 0 && n < 1e6) v[k] = n; } } catch (e) { /* defaults */ }
+    pricingMemo = { at: Date.now(), v }; return v;
+  }
+  const pointsFor = async (t) => { const p = await pricing(); const usd = Math.max(0, (t.input || 0) - (t.cached || 0)) * RATES.input + (t.cached || 0) * RATES.cached + (t.output || 0) * RATES.output; return Math.max(0.5, usd / p.usdPerPoint); };
+  const meterRef = (uid) => db.collection("homeMeter").doc(uid);
+  const coinsRef = (uid) => db.collection("users").doc(uid);
+  function meterView(m, p, now) {
+    const win = p.windowHours * 3600000; const bucket = Math.floor(now / win); const day = new Date(now).toISOString().slice(0, 10);
+    const used = m.bucket === bucket ? m.used || 0 : 0; const dayUsed = m.day === day ? m.dayUsed || 0 : 0;
+    return { bucket, day, used, dayUsed, credit: m.credit || 0, limit: Math.min(p.freePerWindow, p.freePerDay), freeLeft: Math.max(0, Math.min(p.freePerWindow - used, p.freePerDay - dayUsed)), resetsAt: (bucket + 1) * win };
+  }
+  async function usageState(uid) {
+    if (await uidIsAdmin(uid)) return { unlimited: true };
+    const p = await pricing(); const now = Date.now();
+    const [md, cd, st] = await Promise.all([meterRef(uid).get(), coinsRef(uid).get(), getSettings(uid)]);
+    const v = meterView(md.exists ? md.data() : {}, p, now);
+    return { unlimited: false, used: Math.round(p.freePerWindow - Math.min(p.freePerWindow, v.freeLeft)), limit: p.freePerWindow, freeLeft: Math.round(v.freeLeft), credit: Math.round(v.credit), resetsAt: v.resetsAt, coins: cd.exists ? Number(cd.data().gCoins) || 0 : 0, pointsPerCoin: p.pointsPerCoin, autoCoins: st.autoCoins === true, dayLeft: Math.max(0, Math.round(p.freePerDay - v.dayUsed)) };
+  }
+  // takes points from the free bar, then from coins already turned into credit, then (only if allowed) turns one more coin into credit
+  async function charge(uid, pts, { coins = false } = {}) {
+    if (await uidIsAdmin(uid)) return { ok: true };
+    const p = await pricing(); const now = Date.now(); const mr = meterRef(uid); const cr = coinsRef(uid);
+    return db.runTransaction(async (tx) => {
+      const md = await tx.get(mr); const cd = await tx.get(cr);
+      const m = md.exists ? md.data() : {}; const v = meterView(m, p, now);
+      let rem = pts; const take = Math.min(rem, v.freeLeft); rem -= take;
+      let credit = v.credit; const fromCredit = Math.min(credit, rem); credit -= fromCredit; rem -= fromCredit;
+      let spent = 0;
+      if (rem > 0 && coins) { const have = cd.exists ? Number(cd.data().gCoins) || 0 : 0; const need = Math.ceil(rem / p.pointsPerCoin); if (have >= need) { tx.set(cr, { gCoins: have - need }, { merge: true }); credit += need * p.pointsPerCoin - rem; rem = 0; spent = need; } }
+      tx.set(mr, { bucket: v.bucket, used: v.used + take, day: v.day, dayUsed: v.dayUsed + take, credit, updatedAt: now }, { merge: true });
+      return { ok: rem <= 0, coinsSpent: spent };
+    });
+  }
+  async function canStart(uid, coins) { const s = await usageState(uid); return s.unlimited || s.freeLeft > 0 || s.credit > 0 || (coins && s.coins >= 1); }
+  const limitMessage = (s) => `You have used your free allowance for now. It refills at ${new Date(s.resetsAt).toISOString().slice(11, 16)} UTC, or you can keep going with G coins.`;
   const web = require("./web").create({ axios, logger });
   const googleApi = require("./google").create({ axios });
   const hash = (t) => crypto.createHash("sha256").update(String(t)).digest("hex");
@@ -321,6 +364,8 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
     let text = ""; let steps = 0;
     for (; steps < maxSteps && Date.now() < deadline; steps++) {
       const r = await axios.post("https://api.deepseek.com/chat/completions", { model: "deepseek-chat", messages, tools, tool_choice: "auto", max_tokens: 2500, temperature }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: 120000 });
+      const u0 = r.data.usage || {}; const pay = await charge(uid, await pointsFor({ input: u0.prompt_tokens, cached: u0.prompt_cache_hit_tokens, output: u0.completion_tokens }), { coins: false });
+      if (!pay.ok) { text = "I stopped early because the free allowance ran out."; break; }
       const msg = r.data.choices[0].message || {};
       const calls = (msg.tool_calls || []).slice(0, 6);
       messages.push({ role: "assistant", content: msg.content || "", ...(calls.length ? { tool_calls: calls } : {}) });
@@ -794,6 +839,8 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
         trimOld(messages);
         const r = await axios.post("https://api.deepseek.com/chat/completions", { model: "deepseek-chat", messages, tools, tool_choice: "auto", max_tokens: 4000, temperature: 0.3 }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: 150000 });
         const u = r.data.usage || {}; tokens.calls++; tokens.input += Number(u.prompt_tokens) || 0; tokens.cached += Number(u.prompt_cache_hit_tokens) || 0; tokens.output += Number(u.completion_tokens) || 0;
+        const pay = await charge(uid, await pointsFor({ input: u.prompt_tokens, cached: u.prompt_cache_hit_tokens, output: u.completion_tokens }), { coins: !!run.payCoins });
+        if (!pay.ok) { await finish("done", "I have used up your allowance for now, so I am stopping here. It refills in a few hours, or you can keep going with G coins."); return; }
         const msg = r.data.choices[0].message || {};
         const calls = (msg.tool_calls || []).slice(0, 6);
         messages.push({ role: "assistant", content: msg.content || "", ...(calls.length ? { tool_calls: calls } : {}) });
@@ -919,6 +966,7 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
       if (count >= 80) return { ran: false, why: "daily limit" };
     }
     if (!(await capUsage(uid, "free"))) return { ran: false, why: "allowance" };
+    if (!(await canStart(uid, false))) return { ran: false, why: "usage" };
     await settingsRef(uid).set({ autonomy: { ...a, lastRun: now, day, count: count + 1, busyUntil: now + deadlineMs + 60000 } }, { merge: true });
     const dq = await db.collection("homeDevices").where("ownerUid", "==", uid).get();
     const online = dq.docs.filter((d) => now - (d.data().lastSeen || 0) < ONLINE_MS && d.data().caps && d.data().caps.shell);
@@ -1543,6 +1591,13 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             const messages = cleanMessages(Array.isArray(body.messages) ? body.messages : []);
             if (!messages.length || messages[messages.length - 1].role !== "user") return res.status(400).json({ error: "Nothing to answer." });
             if (!(await capUsage(uid, "chat"))) return res.status(429).json({ error: "You have used today's Dwenlite Home allowance. It resets tomorrow." });
+            const stNow = await getSettings(uid); const payCoins = body.useCoins === true || stNow.autoCoins === true;
+            if (!(await uidIsAdmin(uid))) {
+              const s = await usageState(uid);
+              if (!(await canStart(uid, payCoins))) return res.status(402).json({ error: limitMessage(s), code: "usage_limit", coins: s.coins, resetsAt: s.resetsAt });
+              const act = await db.collection("homeRuns").where("ownerUid", "==", uid).get();
+              if (act.docs.filter((d) => d.data().kind === "chat" && ["queued", "running", "waiting"].includes(d.data().status) && Date.now() - (d.data().createdAt || 0) < 30 * 60000).length >= (await pricing()).maxTasks) return res.status(429).json({ error: "Two tasks at once is the most. Wait for one to finish first." });
+            }
             if (!enqueueTask) return res.status(200).json({ fallback: true });
             const tz = routines.validTz(body.tz) ? body.tz : "";
             if (tz) settingsRef(uid).set({ tz }, { merge: true }).catch(() => {});
@@ -1551,7 +1606,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             const { system, skillIds } = await buildSystemPrompt(uid, { tz, projectId, query: messages[messages.length - 1].content });
             const msgs = [{ role: "system", content: system }, ...messages];
             const ref = db.collection("homeRuns").doc();
-            await ref.set({ ownerUid: uid, kind: "chat", name: clip(messages[messages.length - 1].content, 60), chatId: clip(body.chatId, 40), status: "queued", text: "", createdAt: Date.now(), finishedAt: 0, eventCount: 0, step: 0, maxSteps: Math.min(500, Math.max(3, Number(body.maxSteps) || 300)), baseLen: msgs.length, msgs: JSON.stringify(compact(msgs)), stop: false, steer: [], note: "", lastPoll: Date.now(), tz, projectId, maxMinutes, skillIds });
+            await ref.set({ ownerUid: uid, kind: "chat", name: clip(messages[messages.length - 1].content, 60), chatId: clip(body.chatId, 40), payCoins, status: "queued", text: "", createdAt: Date.now(), finishedAt: 0, eventCount: 0, step: 0, maxSteps: Math.min(500, Math.max(3, Number(body.maxSteps) || 300)), baseLen: msgs.length, msgs: JSON.stringify(compact(msgs)), stop: false, steer: [], note: "", lastPoll: Date.now(), tz, projectId, maxMinutes, skillIds });
             try { await enqueueTask({ runId: ref.id, googleToken: clip(body.googleToken, 2500) }); }
             catch (e) { logger.warn("cloud queue unavailable", e.message); await ref.update({ status: "error", text: "queue unavailable" }); return res.status(200).json({ fallback: true }); }
             return res.status(200).json({ runId: ref.id });
@@ -1793,6 +1848,8 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             const byDay = (r) => r.docs.map((d) => d.data()).sort((a, b) => String(b.day).localeCompare(String(a.day))).slice(0, 14);
             return res.status(200).json({ days: byDay(q), vision: byDay(vq) });
           }
+          if (action === "usage_get") return res.status(200).json(await usageState(uid));
+          if (action === "usage_set") { await settingsRef(uid).set({ autoCoins: body.autoCoins === true }, { merge: true }); return res.status(200).json({ ok: true }); }
           if (action === "autonomy_get") { const st = await getSettings(uid); const { lastRun, day, count, pushDay, pushCount, busyUntil, ...a } = normAutonomy(st.autonomy); const fv = st.freeView; return res.status(200).json({ ...a, lastRun, busy: Date.now() < busyUntil, view: Date.now() < busyUntil && fv && Date.now() - fv.at < 180000 ? { id: fv.deviceId, name: fv.name } : null }); }
           if (action === "autonomy_set") { const cur = normAutonomy((await getSettings(uid)).autonomy); const n = normAutonomy({ ...cur, ...(body.settings || {}) }); await settingsRef(uid).set({ autonomy: { ...n, lastRun: n.on && !cur.on ? Date.now() : cur.lastRun, day: cur.day, count: cur.count, pushDay: cur.pushDay, pushCount: cur.pushCount } }, { merge: true }); return res.status(200).json({ ok: true }); }
           if (action === "autonomy_run") { const out = await freeTime(uid, { force: true, deadlineMs: 200000 }); return res.status(200).json(out); }
@@ -1845,6 +1902,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
           if (action === "see") {
             const b64 = String(body.image || "").replace(/^data:[^,]+,/, "");
             if (!b64 || b64.length > 6000000) return res.status(413).json({ error: "Image missing or too large." });
+            if (!(await uidIsAdmin(uid))) { const ac = (await getSettings(uid)).autoCoins === true || body.useCoins === true; if (!(await canStart(uid, ac))) return res.status(402).json({ error: limitMessage(await usageState(uid)), code: "usage_limit" }); await charge(uid, 2, { coins: ac }); }
             try {
               const text = await vision({ b64, mime: clip(body.mime, 40) || "image/jpeg", mode: ["describe", "ocr", "translate", "ui"].includes(body.mode) ? body.mode : "describe", instruction: body.instruction, lang: body.lang });
               return res.status(200).json({ text });
@@ -1903,7 +1961,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
     ? onSchedule({ schedule: "every 1 minutes", timeoutSeconds: 60, memory: "256MiB", maxInstances: 1 }, async () => { await remindersTick(); })
     : null;
 
-  return { homeApi, homeScheduler, homeReminderTick, runTaskWorker, _test: { freeTime, buildPrompt: (u) => buildSystemPrompt(u, {}), validateWatch, resolveWatch, setLiveWait: (n) => { liveWaitMs = n; }, trimOld, recordUsage, googleAccessFor, setAskPoll: (n) => { askPollMs = n; }, learnSkill, findSkills, allSkills, remindersTick, serverTool, runChat, runAdhoc, schedulerTick, runTask, notify, vapid, validateJob, cleanMessages, hash, TOOLS, JOB_TYPES } };
+  return { homeApi, homeScheduler, homeReminderTick, runTaskWorker, _test: { charge, usageState, canStart, freeTime, buildPrompt: (u) => buildSystemPrompt(u, {}), validateWatch, resolveWatch, setLiveWait: (n) => { liveWaitMs = n; }, trimOld, recordUsage, googleAccessFor, setAskPoll: (n) => { askPollMs = n; }, learnSkill, findSkills, allSkills, remindersTick, serverTool, runChat, runAdhoc, schedulerTick, runTask, notify, vapid, validateJob, cleanMessages, hash, TOOLS, JOB_TYPES } };
 }
 
 module.exports = { create };

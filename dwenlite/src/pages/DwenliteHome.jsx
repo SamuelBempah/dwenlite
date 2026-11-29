@@ -9,6 +9,7 @@ import DevicePanel from '../components/home/DevicePanel';
 import PlanCard from '../components/home/PlanCard';
 import ActivityPanel from '../components/home/ActivityPanel';
 import FreeTimePanel from '../components/home/FreeTimePanel';
+import UsageBar from '../components/home/UsageBar';
 import RoutinesPanel from '../components/home/RoutinesPanel';
 import ChatsPanel from '../components/home/ChatsPanel';
 import { sleep, keepWorking } from '../lib/homeTimer';
@@ -151,7 +152,7 @@ export default function DwenliteHome() {
   devicesRef.current = devices;
   modeRef.current = mode;
 
-  const sendChecked = useRef(false); const [free, setFree] = useState({ on: false, busy: false }); const autoOpened = useRef(false); const [tasks, setTasks] = useState([]); const [target, setTarget] = useState(null); const sideRuns = useRef(new Set()); const convoUserId = useRef(null); const sayWait = useRef([]);
+  const sendChecked = useRef(false); const coinsOnce = useRef(false); const [free, setFree] = useState({ on: false, busy: false }); const autoOpened = useRef(false); const [tasks, setTasks] = useState([]); const [target, setTarget] = useState(null); const sideRuns = useRef(new Set()); const convoUserId = useRef(null); const sayWait = useRef([]);
   useEffect(() => { try { const d = sessionStorage.getItem('dw_draft'); if (d) { sessionStorage.removeItem('dw_draft'); setInput(d); } } catch { /* nothing to restore */ } }, []);
   // Free time: show at the top when it is switched on, and more strongly while it is having its turn
   useEffect(() => {
@@ -573,12 +574,14 @@ export default function DwenliteHome() {
   async function startCloud() {
     try {
       await saveNow(); // so the conversation is kept even if the page closes now
-      const r = await homeCall('chat_send', { messages: convo.current, chatId: chatIdRef.current, maxSteps: MAX_STEPS, tz: myZone(), projectId: project ? project.id : undefined, maxMinutes: maxMinutes || undefined, googleToken: googleToken() || undefined });
+      const r = await homeCall('chat_send', { messages: convo.current, chatId: chatIdRef.current, maxSteps: MAX_STEPS, tz: myZone(), projectId: project ? project.id : undefined, maxMinutes: maxMinutes || undefined, googleToken: googleToken() || undefined, useCoins: coinsOnce.current || undefined });
+      coinsOnce.current = false;
       if (r.fallback || !r.runId) { cloudDown.current = true; add({ id: uid(), type: 'info', text: 'Working from this page (the cloud helper is not available right now).' }); return false; }
       if (convoUserId.current) patch(convoUserId.current, { status: 'sent' });
       watchRun(r.runId, 0, { userId: convoUserId.current });
       return true;
     } catch (e) {
+      if (e.code === 'usage_limit') { setBusy(false); convo.current.pop(); if (convoUserId.current) patch(convoUserId.current, { status: 'failed' }); add({ id: uid(), type: 'limit', text: e.message, coins: e.data && e.data.coins, prompt: lastPrompt.current }); return true; }
       if (e.status === 429 || (e.status === 400 && !/Unknown action/i.test(e.message || ''))) { setBusy(false); toast.error(e.message); convo.current.pop(); return true; }
       cloudDown.current = true; return false;
     }
@@ -764,6 +767,7 @@ export default function DwenliteHome() {
             <p className="truncate text-[11px] text-slate-500">Your personal assistant</p>
           </div>
         </div>
+        <UsageBar refreshKey={busy} />
         <motion.button onClick={() => setPanel('devices')} whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.93 }} transition={spring} className="flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-slate-800/70 px-3 py-1.5 text-xs hover:border-violet-500/50">
           {onlineCount ? <motion.span style={{ display: 'inline-flex' }} animate={{ opacity: [1, 0.4, 1] }} transition={{ repeat: Infinity, duration: 2.2, ease: 'easeInOut' }}><Wifi size={13} className="text-emerald-400" /></motion.span> : <WifiOff size={13} className="text-slate-500" />}
           <span className="hidden sm:inline">{devices.length ? `${onlineCount}/${devices.length} online` : 'Add a computer'}</span>
@@ -846,6 +850,15 @@ export default function DwenliteHome() {
                 {(m.status || m.parallel) && <p className="mt-1 text-right text-[11px] text-violet-200/80">{m.parallel && 'Separate task · '}{m.status === 'sent' && m.seq && !m.parallel && <button type="button" onClick={() => sendNowFromBubble(m)} className="mr-2 rounded-md border border-violet-300/40 px-1.5 py-0.5 text-[11px] font-semibold text-violet-100 hover:bg-white/10">Send now</button>}{m.status === 'sending' ? 'Sending…' : m.status === 'sent' ? '✓ Sent' : m.status === 'seen' ? '✓✓ Seen' : m.status === 'failed' ? 'Not sent' : ''}</p>}
               </div>
             </Appear>
+          );
+          if (m.type === 'limit') return (
+            <div key={m.id} className="max-w-[96%] rounded-2xl rounded-bl-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-50 sm:max-w-[85%]">
+              <p>{m.text}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button type="button" disabled={!m.coins} onClick={() => { coinsOnce.current = true; patch(m.id, { used: true }); send(m.prompt); }} className="rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold hover:bg-violet-500 disabled:opacity-50">{m.used ? 'Sent' : `Keep going with G coins (you have ${m.coins || 0})`}</button>
+                <a href="/buy-coins" className="text-xs text-amber-100 underline">Get more coins</a>
+              </div>
+            </div>
           );
           if (m.type === 'ai') return (
             <Appear key={m.id} y={8} className="max-w-[96%] rounded-2xl rounded-bl-md bg-slate-800 p-3 text-sm text-slate-200 sm:max-w-[85%]">
