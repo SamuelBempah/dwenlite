@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import { auth } from '../firebase';
 import { homeCall } from '../lib/homeClient';
+import AdminCoins from '../components/AdminCoins';
 
 const URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/generateNotesProxy';
 const fmt = (n) => (n || 0).toLocaleString();
@@ -119,6 +120,8 @@ export default function AdminUsage() {
           {adminMsg.text && <p className={`mt-2 text-xs ${adminMsg.type === 'ok' ? 'text-emerald-300' : 'text-red-300'}`}>{adminMsg.text}</p>}
         </section>
       )}
+
+      <AdminCoins />
 
       <h1 className="text-2xl font-bold">AI usage</h1>
       <p className="mt-1 text-sm text-slate-400">Last 14 days. Input tokens that hit the cache are cheaper, so a higher cache % means lower cost.</p>

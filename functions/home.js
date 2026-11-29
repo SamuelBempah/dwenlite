@@ -171,7 +171,7 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
   }
 
   // ---- usage meter for normal users: a bar that refills every few hours, then G coins; priced from what the AI really costs us ----
-  const PRICING = { windowHours: 5, freePerWindow: 60, freePerDay: 150, pointsPerCoin: 60, usdPerPoint: 0.0002, maxTasks: 2 };
+  const PRICING = { windowHours: 5, freePerWindow: 60, freePerDay: 150, pointsPerCoin: 60, usdPerPoint: 0.0002, maxTasks: 2, xferDailyGb: 5 };
   const RATES = { input: 0.28 / 1e6, cached: 0.028 / 1e6, output: 0.42 / 1e6 }; // DeepSeek, US dollars per token
   let pricingMemo = { at: 0, v: PRICING };
   async function pricing() {
@@ -215,7 +215,7 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
   const limitMessage = (s) => `You have used your free allowance for now. It refills at ${new Date(s.resetsAt).toISOString().slice(11, 16)} UTC, or you can keep going with G coins.`;
 
   // ---- big files (up to 1 GB): they travel through Cloud Storage, never through this server ----
-  const MAX_TRANSFER = 1073741824; const XFER_DAILY_BYTES = 3 * 1073741824; // per person per day (the owner is not limited)
+  const MAX_TRANSFER = 1073741824; // every person may send files up to 1 GB; the daily total (default 5 GB, setting xferDailyGb) only stops abuse. The owner is not limited
   const xBucket = () => admin.storage().bucket();
   const safeFile = (n) => String(n || "file").replace(/[\\/]/g, "_").replace(/[^\w. ()-]/g, "_").slice(0, 120) || "file";
   const xPath = (uid, id, name) => `home-transfers/${uid}/${id}/${safeFile(name)}`;
@@ -223,8 +223,8 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
   const xUrl = (file, tok) => `https://firebasestorage.googleapis.com/v0/b/${xBucket().name}/o/${encodeURIComponent(file.name || file._path)}?alt=media&token=${tok}`;
   async function xCountBytes(uid, bytes) { // returns false when the person has used their day's transfer allowance
     if (await uidIsAdmin(uid)) return true;
-    const ref = db.collection("homeUsage").doc(`xfer_${uid}`); const day = new Date().toISOString().slice(0, 10);
-    return db.runTransaction(async (tx) => { const d = await tx.get(ref); const x = d.exists && d.data().day === day ? d.data() : { day, bytes: 0 }; if ((x.bytes || 0) + bytes > XFER_DAILY_BYTES) return false; tx.set(ref, { day, bytes: (x.bytes || 0) + bytes }); return true; });
+    const ref = db.collection("homeUsage").doc(`xfer_${uid}`); const day = new Date().toISOString().slice(0, 10); const dayCap = (await pricing()).xferDailyGb * 1073741824;
+    return db.runTransaction(async (tx) => { const d = await tx.get(ref); const x = d.exists && d.data().day === day ? d.data() : { day, bytes: 0 }; if ((x.bytes || 0) + bytes > dayCap) return false; tx.set(ref, { day, bytes: (x.bytes || 0) + bytes }); return true; });
   }
   async function xTidy() { // transfer files are kept for a day
     try { const [files] = await xBucket().getFiles({ prefix: "home-transfers/", maxResults: 300 }); const old = files.filter((f) => Date.parse((f.metadata && f.metadata.timeCreated) || "") < Date.now() - 86400000); await Promise.all(old.map((f) => f.delete().catch(() => {}))); } catch (e) { /* tidy-up only */ }
@@ -1931,6 +1931,30 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             const vq = await db.collection("homeUsage").where("kind", "==", "vision").get();
             const byDay = (r) => r.docs.map((d) => d.data()).sort((a, b) => String(b.day).localeCompare(String(a.day))).slice(0, 14);
             return res.status(200).json({ days: byDay(q), vision: byDay(vq) });
+          }
+          // ---- admins can look up a person and change their G coins (every change is written to a log) ----
+          if (/^admin_coin_/.test(action)) {
+            if (!(await uidIsAdmin(uid))) return res.status(403).json({ error: "Not allowed." });
+            if (action === "admin_coin_log") { const q = await db.collection("coinAdjustments").where("at", "<=", Date.now() + 86400000).get(); return res.status(200).json({ rows: q.docs.map((d) => d.data()).sort((a, b) => b.at - a.at).slice(0, 25) }); }
+            if (action === "admin_coin_find") {
+              let u; try { u = await admin.auth().getUserByEmail(String(body.email || "").trim().toLowerCase()); } catch (e) { return res.status(404).json({ error: "No account has that email." }); }
+              const d = await db.collection("users").doc(u.uid).get(); const x = d.exists ? d.data() : {};
+              return res.status(200).json({ uid: u.uid, email: u.email, name: x.username || u.displayName || "", gCoins: Number(x.gCoins) || 0, purchased: Number(x.purchasedGCoins) || 0, hasDoc: d.exists });
+            }
+            if (action === "admin_coin_change") {
+              const target = String(body.uid || ""); const mode = body.mode === "set" ? "set" : "add"; const amount = Math.trunc(Number(body.amount));
+              if (!/^[\w-]{6,128}$/.test(target) || !Number.isFinite(amount) || Math.abs(amount) > 1000000) return res.status(400).json({ error: "Enter a whole number of coins." });
+              if (mode === "set" && amount < 0) return res.status(400).json({ error: "A balance cannot be negative." });
+              const ref = db.collection("users").doc(target);
+              const out = await db.runTransaction(async (tx) => {
+                const d = await tx.get(ref); const before = d.exists ? Number(d.data().gCoins) || 0 : 0;
+                const after = Math.min(1000000, Math.max(0, mode === "set" ? amount : before + amount));
+                tx.set(ref, { gCoins: after }, { merge: true }); return { before, after };
+              });
+              const me = await admin.auth().getUser(uid).catch(() => ({}));
+              await db.collection("coinAdjustments").doc().set({ at: Date.now(), by: me.email || uid, target, mode, amount, before: out.before, after: out.after, note: clip(body.note, 200) });
+              return res.status(200).json(out);
+            }
           }
           if (action === "models_get") return res.status(200).json({ models: Object.entries(MODELS).map(([id, m]) => ({ id, name: m.name, under: m.under, blurb: m.blurb, mult: m.mult })), efforts: Object.entries(EFFORTS).map(([id, e]) => ({ id, name: e.name, blurb: e.blurb, mult: e.mult })) });
           if (action === "usage_get") return res.status(200).json(await usageState(uid));
