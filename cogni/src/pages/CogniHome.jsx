@@ -489,13 +489,14 @@ export default function CogniHome() {
   const sendFile = async (file) => {
     const pick = pickDevice('');
     if (pick.error || !pick.d.online) { toast.error('Connect an online computer first to send it files.'); return; }
-    if (file.size > MAX_FILE) { toast.error(`${file.name} is too big. Files up to 8 MB can be sent.`); return; }
+    if (file.size > MAX_FILE) { toast.error(`${file.name} is too big. Files up to 1 GB can be sent.`); return; }
     const noteId = uid();
     add({ id: noteId, type: 'info', text: `Sending ${file.name} to ${pick.d.name}...` });
     try {
-      const { fileId, total } = await uploadPieces(file, (p) => patch(noteId, { text: `Sending ${file.name} to ${pick.d.name}... ${Math.round(p * 100)}%` }));
-      const { id: jobId } = await homeCall('job_create', { deviceId: pick.d.id, type: 'fetch_file', args: { fileId, name: file.name, total, folder: 'uploads' }, summary: 'Receiving a file' });
-      for (let i = 0; i < 60; i++) {
+      const up = await uploadPieces(file, (p) => patch(noteId, { text: `Sending ${file.name} to ${pick.d.name}... ${Math.round(p * 100)}%` }));
+      patch(noteId, { text: `${pick.d.name} is receiving ${file.name}...` });
+      const { id: jobId } = await homeCall('job_create', { deviceId: pick.d.id, type: 'fetch_file', args: { fileId: up.fileId, name: file.name, path: up.path, size: up.size, folder: 'uploads' }, summary: 'Receiving a file' });
+      for (let i = 0; i < 1800; i++) {
         await sleep(1000);
         const j = await homeCall('job_get', { id: jobId });
         if (j.status === 'done') { const where = (/Saved (.+?) \(/.exec(j.result || '') || [])[1] || `uploads/${file.name}`; patch(noteId, { text: `${file.name} is on ${pick.d.name}: ${where}` }); pendingNotes.current.push(`[The owner sent you a file. It is on ${pick.d.name} at ${where}]`); return; }

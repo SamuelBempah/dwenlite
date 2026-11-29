@@ -12,10 +12,10 @@ const folderOf = (p) => { const m = /^(.*)[\\/][^\\/]+$/.exec(String(p)); return
 // A file the assistant made or found: where it is, and one tap to show it on the computer, open it, or get a copy on this device.
 export default function FileCard({ path, deviceId, deviceName, fileMeta }) {
   const [busy, setBusy] = useState('');
-  const job = async (type, args, summary) => {
+  const job = async (type, args, summary, tries = 40) => {
     const { id } = await homeCall('job_create', { deviceId, type, args, summary });
-    for (let i = 0; i < 40; i++) {
-      await sleep(900);
+    for (let i = 0; i < tries; i++) {
+      await sleep(tries > 100 ? 1500 : 900);
       const j = await homeCall('job_get', { id });
       if (j.status === 'done') return j.result || '';
       if (j.status === 'error' || j.status === 'cancelled') throw new Error(String(j.result || 'The computer could not do that.').replace(/^Error:\s*/, ''));
@@ -25,8 +25,8 @@ export default function FileCard({ path, deviceId, deviceName, fileMeta }) {
   const run = async (key, fn, ok) => { setBusy(key); try { await fn(); if (ok) toast.success(ok); } catch (e) { toast.error(e.message); } finally { setBusy(''); } };
   const get = () => run('dl', async () => {
     if (fileMeta) { await downloadPieces(fileMeta.jobId, fileMeta.total, fileMeta.name); return; }
-    const out = await job('send_file', { path }, 'Getting a file'); const m = /\[file:([\w-]+):(\d+):(\d+)\]/.exec(out);
-    if (!m) throw new Error('That file is too big to send (8 MB at most). Use "Show on computer".');
+    const out = await job('send_file', { path }, 'Getting a file', 1800); const m = /\[file:([\w-]+):(\d+):(\d+)\]/.exec(out);
+    if (!m) throw new Error('That file could not be sent (1 GB at most). Use "Show on computer".');
     await downloadPieces(m[1], Number(m[2]), base(path));
   }, 'Downloaded to this device');
   const B = ({ k, icon: Icon, label, onClick, primary }) => <Tap onClick={onClick} disabled={!!busy || !deviceId} className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold disabled:opacity-40 ${primary ? 'bg-violet-600 hover:bg-violet-500' : 'bg-slate-800 hover:bg-slate-700'}`}>{busy === k ? <Spinner size={13} /> : <Icon size={13} />} {label}</Tap>;

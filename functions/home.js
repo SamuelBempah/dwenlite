@@ -110,7 +110,7 @@ const TOOLS = [
   { name: "app_ui", description: "Windows only: read and use a program by its buttons and fields, without screenshots (like the browser tool, but for desktop programs such as Word, Excel, Notepad, Settings). action read lists the controls as numbered elements; click presses a button, ticks a box or selects an item; type sets the text of a field. Always read first and read again after changes. Set `app` to the program name (never the Dwenlite page).", properties: { device: dev, action: { type: "string", enum: ["read", "click", "type"] }, app: { type: "string" }, element: { type: "number" }, text: { type: "string" } }, required: ["action", "app"] },
   { name: "git", description: "Run a git command in a project folder on a device. Actions: status, diff (staged, stat, paths), log (count), show (ref), branch, add (paths or all), commit (message, all). Pushing and discarding changes are not available. Always look at status and diff before committing.", properties: { device: dev, repo: { type: "string", description: "Project folder (inside the work folder or an allowed folder). Default: the work folder." }, action: { type: "string", enum: ["status", "diff", "log", "show", "branch", "add", "commit"] }, paths: { type: "array", items: { type: "string" } }, all: { type: "boolean" }, staged: { type: "boolean" }, stat: { type: "boolean" }, count: { type: "number" }, ref: { type: "string" }, message: { type: "string" } }, required: ["action"] },
   { name: "run_tests", description: "Run a project's tests on a device and return the results. It works out the command itself (npm test, pytest, go test, cargo test...) unless you give one.", properties: { device: dev, path: { type: "string", description: "Project folder." }, command: { type: "string" }, timeout_s: { type: "number" } }, required: [] },
-  { name: "send_file", description: "Send a file from a device to the owner's browser as a download (up to 8 MB). Use it when the owner asks you to give them a file from their computer.", properties: { device: dev, path: { type: "string" } }, required: ["path"] },
+  { name: "send_file", description: "Send a file from a device to the owner's browser as a download (up to 1 GB). Use it when the owner asks you to give them a file from their computer.", properties: { device: dev, path: { type: "string" } }, required: ["path"] },
   { name: "web_search", description: "Search the web (no device needed). Returns titles, links and snippets. Follow up with read_page on the best results.", properties: { query: { type: "string" } }, required: ["query"] },
   { name: "read_page", description: "Fetch a web page and return its text and main links (no device needed). Good for articles, documentation and search results. For pages that need clicking or logging in use the browser tool.", properties: { url: { type: "string" } }, required: ["url"] },
   { name: "update_plan", description: "Show the owner a checklist for a bigger job. Call it FIRST for any task with 3 or more steps, then call it again whenever a step changes. Each call replaces the whole list. status is pending, doing or done.", properties: { steps: { type: "array", items: { type: "object", properties: { text: { type: "string" }, status: { type: "string", enum: ["pending", "doing", "done"] } }, required: ["text", "status"] } } }, required: ["steps"] },
@@ -213,6 +213,22 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
   }
   async function canStart(uid, coins) { const s = await usageState(uid); return s.unlimited || s.freeLeft > 0 || s.credit > 0 || (coins && s.coins >= 1); }
   const limitMessage = (s) => `You have used your free allowance for now. It refills at ${new Date(s.resetsAt).toISOString().slice(11, 16)} UTC, or you can keep going with G coins.`;
+
+  // ---- big files (up to 1 GB): they travel through Cloud Storage, never through this server ----
+  const MAX_TRANSFER = 1073741824; const XFER_DAILY_BYTES = 3 * 1073741824; // per person per day (the owner is not limited)
+  const xBucket = () => admin.storage().bucket();
+  const safeFile = (n) => String(n || "file").replace(/[\\/]/g, "_").replace(/[^\w. ()-]/g, "_").slice(0, 120) || "file";
+  const xPath = (uid, id, name) => `home-transfers/${uid}/${id}/${safeFile(name)}`;
+  async function xToken(file) { const [md] = await file.getMetadata(); let tok = String((md.metadata && md.metadata.firebaseStorageDownloadTokens) || "").split(",")[0]; if (!tok) { tok = crypto.randomUUID(); await file.setMetadata({ metadata: { firebaseStorageDownloadTokens: tok } }); } return tok; }
+  const xUrl = (file, tok) => `https://firebasestorage.googleapis.com/v0/b/${xBucket().name}/o/${encodeURIComponent(file.name || file._path)}?alt=media&token=${tok}`;
+  async function xCountBytes(uid, bytes) { // returns false when the person has used their day's transfer allowance
+    if (await uidIsAdmin(uid)) return true;
+    const ref = db.collection("homeUsage").doc(`xfer_${uid}`); const day = new Date().toISOString().slice(0, 10);
+    return db.runTransaction(async (tx) => { const d = await tx.get(ref); const x = d.exists && d.data().day === day ? d.data() : { day, bytes: 0 }; if ((x.bytes || 0) + bytes > XFER_DAILY_BYTES) return false; tx.set(ref, { day, bytes: (x.bytes || 0) + bytes }); return true; });
+  }
+  async function xTidy() { // transfer files are kept for a day
+    try { const [files] = await xBucket().getFiles({ prefix: "home-transfers/", maxResults: 300 }); const old = files.filter((f) => Date.parse((f.metadata && f.metadata.timeCreated) || "") < Date.now() - 86400000); await Promise.all(old.map((f) => f.delete().catch(() => {}))); } catch (e) { /* tidy-up only */ }
+  }
   const web = require("./web").create({ axios, logger });
   const googleApi = require("./google").create({ axios });
   const hash = (t) => crypto.createHash("sha256").update(String(t)).digest("hex");
@@ -413,7 +429,7 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
     if (Date.now() - (fastAt.get(dev.id) || 0) > 20000) { fastAt.set(dev.id, Date.now()); db.collection("homeDevices").doc(dev.id).update({ viewUntil: Date.now() + 45000 }).catch(() => {}); } // the computer checks for work every half second while a task is running
     const jref = db.collection("homeJobs").doc();
     await jref.set({ ownerUid: uid, deviceId: dev.id, type, args: jobArgs, summary: "Saved routine", status: "pending", createdAt: Date.now() });
-    const limit = Math.min(deadline, Date.now() + (type === "shell" || type === "run_tests" ? 330000 : type === "screenshot" || type === "browser" ? 240000 : type === "fix_antivirus" ? 200000 : 150000)); // reading a picture can take a while on our own model
+    const limit = Math.min(deadline, Date.now() + (type === "shell" || type === "run_tests" ? 330000 : type === "screenshot" || type === "browser" ? 240000 : type === "fix_antivirus" ? 200000 : type === "send_file" || type === "fetch_file" ? 600000 : 150000)); // reading a picture can take a while on our own model
     while (Date.now() < limit) {
       await new Promise((r) => setTimeout(r, JOB_POLL_MS));
       if (shouldStop && (await shouldStop())) { await jref.update({ status: "cancelled", finishedAt: Date.now() }).catch(() => {}); return "Stopped by the owner."; }
@@ -1017,6 +1033,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
       await Promise.all(oldRuns.docs.filter((d) => d.data().kind === "chat").map((d) => d.ref.delete()));
     } catch (e) { /* best effort */ }
     try { const oj = await db.collection("homeJournal").where("at", "<=", now - 14 * 86400000).limit(100).get(); await Promise.all(oj.docs.map((d) => d.ref.delete())); } catch (e) { /* tidy-up only */ }
+    if (Math.floor(now / 60000) % 15 === 0) xTidy();
     let freeJobs = [];
     try { const fq = await db.collection("homeSettings").where("autonomy.on", "==", true).limit(10).get(); freeJobs = fq.docs.map((d) => freeTime(d.id, { deadlineMs: 400000 }).catch((e) => { logger.error("free time tick failed", e.message); })); } catch (e) { logger.warn("free time query failed", e.message); }
     const claimed = [];
@@ -1173,7 +1190,8 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
       case "run_tests": return { path: clip(a.path, 500), command: clip(a.command, 1000), timeout_s: num(a.timeout_s, 1, 600) ? a.timeout_s : 300 };
       case "preview_write": return typeof a.path === "string" && a.path && typeof a.content === "string" && a.content.length <= 250000 ? { path: clip(a.path, 1000), content: a.content, append: !!a.append } : null;
       case "send_file": return typeof a.path === "string" && a.path ? { path: clip(a.path, 1000) } : null;
-      case "fetch_file": return typeof a.fileId === "string" && /^[\w-]{6,40}$/.test(a.fileId) && typeof a.name === "string" && a.name && Number.isInteger(a.total) && a.total >= 1 && a.total <= 20 ? { fileId: a.fileId, name: clip(a.name, 120), total: a.total, folder: clip(a.folder || "uploads", 200) } : null;
+      case "fetch_file": if (typeof a.name === "string" && a.name && typeof a.path === "string" && /^home-transfers\/[\w-]{1,128}\/[\w-]{6,40}\/[^/]{1,130}$/.test(a.path)) return { name: clip(a.name, 120), path: a.path, size: Math.max(0, Math.floor(Number(a.size) || 0)), folder: clip(a.folder || "uploads", 200) };
+        return typeof a.fileId === "string" && /^[\w-]{6,40}$/.test(a.fileId) && typeof a.name === "string" && a.name && Number.isInteger(a.total) && a.total >= 1 && a.total <= 20 ? { fileId: a.fileId, name: clip(a.name, 120), total: a.total, folder: clip(a.folder || "uploads", 200) } : null;
       case "document": {
         if (a.action === "read") return typeof a.path === "string" && a.path ? { action: "read", path: clip(a.path, 1000) } : null;
         if (typeof a.path !== "string" || !a.path) return null;
@@ -1388,6 +1406,31 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
               if (!c.exists || c.data().ownerUid !== snap.data().ownerUid) return res.status(404).json({ error: "No such file piece." });
               return res.status(200).json({ data: c.data().data });
             }
+            if (action === "agent_file_url") { // the computer asks where to download a file the owner sent
+              const p = String(body.path || ""); const owner = snap.data().ownerUid;
+              if (!p.startsWith(`home-transfers/${owner}/`) || p.includes("..")) return res.status(400).json({ error: "Not a transfer file." });
+              const file = xBucket().file(p); const [ok] = await file.exists(); if (!ok) return res.status(404).json({ error: "That file is gone." });
+              return res.status(200).json({ url: xUrl(file, await xToken(file)) });
+            }
+            if (action === "agent_file_session") { // the computer is about to send a big file: hand it a place to put it
+              const j = await db.collection("homeJobs").doc(String(body.jobId || "x")).get();
+              if (!j.exists || j.data().deviceId !== ref.id) return res.status(404).json({ error: "No such job." });
+              const size = Math.floor(Number(body.size)); const owner = j.data().ownerUid;
+              if (!(size >= 0) || size > MAX_TRANSFER) return res.status(413).json({ error: "Files up to 1 GB can be sent." });
+              if (!(await xCountBytes(owner, size))) return res.status(429).json({ error: "The file transfer allowance for today is used up. It resets tomorrow." });
+              const name = safeFile(body.name); const file = xBucket().file(xPath(owner, `out_${j.id}`, name));
+              const [uri] = await file.createResumableUpload({ metadata: { contentType: clip(body.type, 100) || "application/octet-stream", contentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(name)}` } });
+              return res.status(200).json({ uploadUri: uri });
+            }
+            if (action === "agent_file_done") {
+              const j = await db.collection("homeJobs").doc(String(body.jobId || "x")).get();
+              if (!j.exists || j.data().deviceId !== ref.id) return res.status(404).json({ error: "No such job." });
+              const p = xPath(j.data().ownerUid, `out_${j.id}`, body.name); const file = xBucket().file(p); const [ok] = await file.exists();
+              if (!ok) return res.status(404).json({ error: "The file did not arrive." });
+              const [md] = await file.getMetadata(); if (Number(md.size) > MAX_TRANSFER) { await file.delete().catch(() => {}); return res.status(413).json({ error: "Files up to 1 GB can be sent." }); }
+              await xToken(file); await j.ref.update({ fileObject: p, fileSize: Number(md.size) || 0 });
+              return res.status(200).json({ ok: true });
+            }
             if (action === "agent_file_put") {
               const jref = db.collection("homeJobs").doc(String(body.jobId || "x"));
               const j = await jref.get();
@@ -1453,6 +1496,27 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
           }
 
           // ---- files (up to 8 MB, in pieces) ----
+          if (action === "file_session") { // a big file is about to go up from this browser
+            const size = Math.floor(Number(body.size)); const name = safeFile(body.name);
+            if (!(size >= 0) || size > MAX_TRANSFER) return res.status(413).json({ error: `That file is too big. Files up to 1 GB can be sent.` });
+            if (!(await capUsage(uid, "file"))) return res.status(429).json({ error: "You have used today's file transfer allowance. It resets tomorrow." });
+            if (!(await xCountBytes(uid, size))) return res.status(429).json({ error: "The file transfer allowance for today is used up. It resets tomorrow." });
+            const fileId = crypto.randomBytes(9).toString("base64url").replace(/[^\w-]/g, "x");
+            return res.status(200).json({ fileId, path: xPath(uid, fileId, name) });
+          }
+          if (action === "file_ready") { // the upload is done: check it is really there and not too big
+            const p = String(body.path || ""); const fileId = String(body.fileId || "");
+            if (!/^[\w-]{6,40}$/.test(fileId) || !p.startsWith(`home-transfers/${uid}/${fileId}/`) || p.includes("..")) return res.status(400).json({ error: "Bad file." });
+            const file = xBucket().file(p); const [ok] = await file.exists(); if (!ok) return res.status(404).json({ error: "The file did not arrive. Try again." });
+            const [md] = await file.getMetadata(); if (Number(md.size) > MAX_TRANSFER) { await file.delete().catch(() => {}); return res.status(413).json({ error: "Files up to 1 GB can be sent." }); }
+            return res.status(200).json({ ok: true, size: Number(md.size) || 0 });
+          }
+          if (action === "file_url") { // where to download a file the computer sent
+            const j = await db.collection("homeJobs").doc(String(body.jobId || "x")).get();
+            if (!j.exists || j.data().ownerUid !== uid || !j.data().fileObject) return res.status(404).json({ error: "That file is not available." });
+            const file = xBucket().file(j.data().fileObject); const [ok] = await file.exists(); if (!ok) return res.status(404).json({ error: "That file has expired. Ask again." });
+            return res.status(200).json({ url: xUrl(file, await xToken(file)) });
+          }
           if (action === "file_put") {
             const fileId = String(body.fileId || ""); const index = Number(body.index); const total = Number(body.total);
             if (!/^[\w-]{6,40}$/.test(fileId) || !Number.isInteger(index) || !Number.isInteger(total) || index < 0 || index >= 20 || total < 1 || total > 20 || typeof body.data !== "string" || body.data.length > 720000) return res.status(400).json({ error: "Bad file piece." });

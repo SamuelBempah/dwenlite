@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.24.0';
+export const VERSION = '2.25.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -478,6 +478,44 @@ switch ($Action) {
 // The small PowerShell scripts live in one fixed folder inside Dwenlite's own folder (written only when they change), so one antivirus exclusion for that folder covers them.
 const psDir = () => { const d = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Dwenlite', 'scripts') : os.tmpdir(); try { fs.mkdirSync(d, { recursive: true }); return d; } catch { return os.tmpdir(); } };
 const psFile = (name, content) => { const f = path.join(psDir(), `dwenlite-${name}.ps1`); try { if (fs.readFileSync(f, 'utf8') === content) return f; } catch { /* not there yet */ } fs.writeFileSync(f, content); return f; };
+// ----------------------------------------------------------------------------- big files (up to 1 GB): straight to and from Cloud Storage, never held in memory
+export const MAX_TRANSFER = 1073741824;
+const MIME = { '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.zip': 'application/zip', '.txt': 'text/plain', '.csv': 'text/csv', '.json': 'application/json', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+export const mimeOf = (f) => MIME[path.extname(String(f)).toLowerCase()] || 'application/octet-stream';
+// downloads a link into a file piece by piece; returns the number of bytes written
+export async function downloadTo(url, dest, expectSize = 0) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`The download failed (${res.status}).`);
+  const { Readable } = await import('node:stream'); const { pipeline } = await import('node:stream/promises');
+  const tmp = dest + '.part'; let n = 0;
+  const counter = new (await import('node:stream')).Transform({ transform(chunk, _e, cb) { n += chunk.length; if (n > MAX_TRANSFER) return cb(new Error('That file is bigger than 1 GB.')); cb(null, chunk); } });
+  try { await pipeline(Readable.fromWeb(res.body), counter, fs.createWriteStream(tmp)); fs.renameSync(tmp, dest); }
+  catch (e) { try { fs.unlinkSync(tmp); } catch { /* nothing to remove */ } throw e; }
+  if (expectSize && n !== expectSize) throw new Error(`The file arrived incomplete (${n} of ${expectSize} bytes).`);
+  return n;
+}
+// sends a file to a Cloud Storage resumable-upload address in 8 MB pieces, picking up where it stopped after a hiccup
+export async function uploadResumable(uri, file, size, chunk = 8 * 1024 * 1024) {
+  const range = (h) => { const m = /bytes=0-(\d+)/.exec(h || ''); return m ? Number(m[1]) + 1 : 0; };
+  const put = async (headers, body) => { const r = await fetch(uri, { method: 'PUT', headers, body, redirect: 'manual' }); return r; };
+  if (size === 0) { const r = await put({ 'Content-Length': '0', 'Content-Range': 'bytes */0' }); if (![200, 201].includes(r.status)) throw new Error(`The upload failed (${r.status}).`); return 0; }
+  const fh = await fs.promises.open(file, 'r'); let off = 0; let fails = 0;
+  try {
+    while (off < size) {
+      const len = Math.min(chunk, size - off); const buf = Buffer.alloc(len); await fh.read(buf, 0, len, off);
+      let r;
+      try { r = await put({ 'Content-Length': String(len), 'Content-Range': `bytes ${off}-${off + len - 1}/${size}` }, buf); }
+      catch (e) { r = null; }
+      if (r && [200, 201].includes(r.status)) { off = size; break; }
+      if (r && r.status === 308) { off = range(r.headers.get('range')); fails = 0; continue; }
+      if (++fails > 6) throw new Error(`The upload kept failing${r ? ` (${r.status})` : ''}. Check the connection and try again.`);
+      await sleep(Math.min(8000, 800 * fails * fails)); // ask where the upload stands, then carry on from there
+      try { const q = await put({ 'Content-Length': '0', 'Content-Range': `bytes */${size}` }); if ([200, 201].includes(q.status)) { off = size; break; } if (q.status === 308) off = range(q.headers.get('range')); } catch { /* try the piece again */ }
+    }
+  } finally { await fh.close(); }
+  return off;
+}
+
 // If Windows Security (the antivirus) blocks something during a session, ask it what it blocked and tell the assistant how the owner can fix it.
 export const AV_BLOCK = /malicious content|blocked by your antivirus|contains a virus|potentially unwanted|ScriptContainedMaliciousContent|controlled folder access/i;
 const DEFENDER_QUERY = "$d = Get-MpThreatDetection | Sort-Object InitialDetectionTime -Descending | Select-Object -First 1; if ($d) { $n = ''; try { $n = (Get-MpThreat -ThreatID $d.ThreatID).ThreatName } catch { }; '{0}|{1}|{2}' -f $d.InitialDetectionTime, $n, ($d.Resources -join '; ') }";
@@ -1872,6 +1910,13 @@ export function createAgent(opts) {
     // a file from the owner's browser, delivered in pieces through the server
     async fetch_file(a) {
       const name = path.basename(String(a.name || 'file')).replace(/[^\w. ()-]/g, '_').slice(0, 120) || 'file';
+      if (a.path) { // a file sent through Cloud Storage (up to 1 GB)
+        const dest = safePath(root, path.join(String(a.folder || 'uploads'), name), extra());
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        const r = await api('agent_file_url', { path: String(a.path) });
+        const n = await downloadTo(r.url, dest, Number(a.size) || 0);
+        return `Saved ${dest} (${n} bytes)`;
+      }
       const total = Math.min(20, Math.max(1, Number(a.total) || 1));
       const dest = safePath(root, path.join(String(a.folder || 'uploads'), name), extra());
       fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -1884,10 +1929,12 @@ export function createAgent(opts) {
       const f = safePath(root, presetFolder(a.path), extra());
       const st = fs.statSync(f);
       if (!st.isFile()) throw new Error('That is not a file.');
-      if (st.size > 8 * 1024 * 1024) throw new Error(`That file is ${(st.size / 1048576).toFixed(1)} MB. Files up to 8 MB can be sent.`);
-      const buf = fs.readFileSync(f); const CH = 500 * 1024; const total = Math.max(1, Math.ceil(buf.length / CH));
-      for (let i = 0; i < total; i++) await api('agent_file_put', { jobId: job.id, index: i, total, data: buf.subarray(i * CH, (i + 1) * CH).toString('base64') });
-      return `Sent ${path.basename(f)} (${buf.length} bytes) [file:${job.id}:${total}:${buf.length}]`;
+      if (st.size > MAX_TRANSFER) throw new Error(`That file is ${(st.size / 1048576).toFixed(0)} MB. Files up to 1 GB can be sent.`);
+      const name = path.basename(f);
+      const sess = await api('agent_file_session', { jobId: job.id, name, size: st.size, type: mimeOf(f) });
+      await uploadResumable(sess.uploadUri, f, st.size);
+      await api('agent_file_done', { jobId: job.id, name });
+      return `Sent ${name} (${st.size} bytes) [file:${job.id}:0:${st.size}]`;
     },
     async web_search(a) { return await webSearch(String(a.query || '')); },
     async undo(a) {

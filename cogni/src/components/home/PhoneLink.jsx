@@ -23,9 +23,9 @@ export default function PhoneLink({ devices }) {
   const [dir, setDir] = useState(null); // { path, entries, loading, error }
   if (!online.length) return null;
 
-  const job = async (type, args, summary) => {
+  const job = async (type, args, summary, tries = 60) => {
     const { id } = await homeCall('job_create', { deviceId: dev.id, type, args, summary });
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < tries; i++) {
       await sleep(1000);
       const j = await homeCall('job_get', { id });
       if (j.status === 'done') return { id, out: j.result || '' };
@@ -46,8 +46,8 @@ export default function PhoneLink({ devices }) {
   };
   const joinPath = (base, name) => `${base.replace(/[\\/]+$/, '')}${base.includes('\\') ? '\\' : '/'}${name}`;
   const parentOf = (p) => { const m = /^(.*)[\\/][^\\/]+[\\/]?$/.exec(p); return m && m[1] ? m[1] : null; };
-  const fetchFile = (full) => doing('fd', async () => { const r = await job('send_file', { path: full }, 'Getting a file'); const m = /\[file:([\w-]+):(\d+):(\d+)\]/.exec(r.out); if (!m) throw new Error('That file could not be sent (up to 8 MB).'); await downloadPieces(m[1], Number(m[2]), full.split(/[\\/]/).pop()); }, 'Downloaded to this phone');
-  const sendOne = (f) => doing('fu', async () => { if (f.size > MAX_FILE) throw new Error(`${f.name} is too big (8 MB at most).`); const { fileId, total } = await uploadPieces(f); const r = await job('fetch_file', { fileId, name: f.name, total, folder: 'uploads' }, 'Receiving a file'); return r.out; }, (o) => `${f.name} is on the computer${/Saved (.+?) \(/.exec(o || '') ? `: ${/Saved (.+?) \(/.exec(o)[1]}` : ''}`);
+  const fetchFile = (full) => doing('fd', async () => { const r = await job('send_file', { path: full }, 'Getting a file', 1800); const m = /\[file:([\w-]+):(\d+):(\d+)\]/.exec(r.out); if (!m) throw new Error('That file could not be sent (up to 1 GB).'); await downloadPieces(m[1], Number(m[2]), full.split(/[\\/]/).pop()); }, 'Downloaded to this phone');
+  const sendOne = (f) => doing('fu', async () => { if (f.size > MAX_FILE) throw new Error(`${f.name} is too big (1 GB at most).`); const up = await uploadPieces(f); const r = await job('fetch_file', { fileId: up.fileId, name: f.name, path: up.path, size: up.size, folder: 'uploads' }, 'Receiving a file', 1800); return r.out; }, (o) => `${f.name} is on the computer${/Saved (.+?) \(/.exec(o || '') ? `: ${/Saved (.+?) \(/.exec(o)[1]}` : ''}`);
   const control = (action, label) => doing(action, () => job('pc_control', { action }, label));
   const Btn = ({ icon: Icon, label, onClick, k }) => <Tap onClick={onClick} disabled={!!busy} aria-label={label} title={label} className="flex h-10 flex-1 items-center justify-center rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40">{busy === k ? <Spinner size={15} /> : <Icon size={17} />}</Tap>;
 

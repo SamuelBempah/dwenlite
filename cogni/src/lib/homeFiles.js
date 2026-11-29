@@ -1,32 +1,26 @@
+import { ref, uploadBytesResumable } from 'firebase/storage';
+import { storage } from '../firebase';
 import { homeCall } from './homeClient';
 
-export const MAX_FILE = 8 * 1024 * 1024;
-const CHUNK = 500 * 1024;
-const uid = () => Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 8);
+// Files up to 1 GB travel through Cloud Storage: this browser sends the file straight there, and the computer collects it from there.
+export const MAX_FILE = 1024 * 1024 * 1024;
+const fmt = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(1)} GB` : `${(n / 1048576).toFixed(1)} MB`);
 
-const toBase64 = (bytes) => { let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(bin); };
-
-// Sends a file from this browser to the server in pieces; the computer's agent then collects it.
+// Sends a file from this browser. Resolves with what the computer needs to collect it: { fileId, path, size, total: 0 }.
 export async function uploadPieces(file, onProgress) {
-  if (file.size > MAX_FILE) throw new Error(`${file.name} is ${(file.size / 1048576).toFixed(1)} MB. Files up to 8 MB can be sent.`);
-  const fileId = uid(); const total = Math.max(1, Math.ceil(file.size / CHUNK));
-  for (let i = 0; i < total; i++) {
-    const buf = new Uint8Array(await file.slice(i * CHUNK, (i + 1) * CHUNK).arrayBuffer());
-    await homeCall('file_put', { fileId, index: i, total, data: toBase64(buf) });
-    onProgress && onProgress((i + 1) / total);
-  }
-  return { fileId, total };
+  if (file.size > MAX_FILE) throw new Error(`${file.name} is ${fmt(file.size)}. Files up to 1 GB can be sent.`);
+  const { fileId, path } = await homeCall('file_session', { name: file.name, size: file.size, type: file.type });
+  await new Promise((resolve, reject) => {
+    const task = uploadBytesResumable(ref(storage, path), file, { contentType: file.type || 'application/octet-stream' });
+    task.on('state_changed', (s) => onProgress && onProgress(s.bytesTransferred / Math.max(1, s.totalBytes)), (e) => reject(new Error(e && e.code === 'storage/unauthorized' ? 'File sending is not switched on yet. The Storage rule for transfers is missing.' : (e && e.message) || 'The upload failed.')), resolve);
+  });
+  const r = await homeCall('file_ready', { fileId, path });
+  return { fileId, path, size: r.size, total: 0 };
 }
 
-// Collects the pieces the agent uploaded for a send_file job and saves them as one download.
+// Saves a file the computer sent. total is 0 for big files (they come from Cloud Storage as a normal download).
 export async function downloadPieces(jobId, total, name, onProgress) {
-  const parts = [];
-  for (let i = 0; i < total; i++) {
-    const { data } = await homeCall('file_get', { jobId, index: i });
-    const bin = atob(data); const bytes = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) bytes[k] = bin.charCodeAt(k);
-    parts.push(bytes); onProgress && onProgress((i + 1) / total);
-  }
-  const url = URL.createObjectURL(new Blob(parts));
-  const a = document.createElement('a'); a.href = url; a.download = name || 'file'; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  const { url } = await homeCall('file_url', { jobId });
+  const a = document.createElement('a'); a.href = url; a.download = name || 'file'; a.rel = 'noreferrer'; document.body.appendChild(a); a.click(); a.remove();
+  onProgress && onProgress(1);
 }
