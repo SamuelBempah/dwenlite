@@ -91,7 +91,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
 
   const showing = frame && frame.open && frame.image;
   return createPortal(
-    <div className="fixed inset-0 z-[80] flex flex-col bg-black" role="dialog" aria-label={isScreen ? 'Screen' : 'Browser'}>
+    <div className="fixed inset-0 z-[120] flex flex-col bg-black" role="dialog" aria-label={isScreen ? 'Screen' : 'Browser'}>
       {isScreen ? (
         <div className="flex items-center gap-2 border-b border-white/10 bg-[#1a1a22] px-3 py-2 text-white">
           <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{device.name}</p><p className="truncate text-[11px] text-slate-400">Screen</p></div>
