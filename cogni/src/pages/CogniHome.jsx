@@ -655,7 +655,6 @@ export default function CogniHome() {
           if (!side) (ev.messages || []).forEach((m) => convo.current.push(m));
           finalText = ev.status === 'done' ? ev.text : '';
           if (ev.status === 'done') setItems((p) => p.map((i) => (i.type === 'plan' && i.steps.some((x) => x.status !== 'done') ? { ...i, steps: i.steps.map((x) => ({ ...x, status: 'done' })) } : i)));
-          if (ev.points != null && ev.status === 'done') add({ id: uid(), type: 'usage', text: `Used ${ev.points} usage points · ${ev.model || 'Cogni'}, ${ev.effort || 'Medium'} effort` });
           if (ev.status === 'stopped') add({ id: uid(), type: 'info', text: 'Stopped.' });
           if (ev.status === 'error') add({ id: uid(), type: 'info', text: ev.text || 'It ran into a problem.' });
         }
@@ -881,7 +880,6 @@ export default function CogniHome() {
               </div>
             </Appear>
           );
-          if (m.type === 'usage') return <p key={m.id} className="text-center text-[11px] text-slate-500">{m.text}</p>;
           if (m.type === 'limit') return (
             <div key={m.id} className="max-w-[96%] rounded-2xl rounded-bl-md border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-50 sm:max-w-[85%]">
               <p>{m.text}</p>
