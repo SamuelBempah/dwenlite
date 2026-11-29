@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Gauge } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { homeCall } from '../../lib/homeClient';
 
 const left = (t) => { const m = Math.max(1, Math.round((t - Date.now()) / 60000)); return m >= 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m} min`; };
@@ -39,7 +40,7 @@ export default function UsageBar({ refreshKey }) {
             <p className="text-slate-400">Coins taken from your balance: {u.coinsTaken || 0}</p>
           </div>
           <p className="mt-2 text-[11px] text-slate-500">Off means it asks you first. Free time never uses coins.</p>
-          <a href="https://www.dwenlite.space/buy-coins" target="_blank" rel="noreferrer" className="mt-2 inline-block text-violet-300 hover:underline">Get more coins</a>
+          <Link to="/coins" className="mt-2 inline-block text-violet-300 hover:underline">Get more coins</Link>
         </div>
       )}
     </div>

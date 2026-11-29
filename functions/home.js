@@ -1792,7 +1792,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             const dref = db.collection("homeDevices").doc(String(body.id || "x")); const d = await dref.get();
             if (!d.exists || d.data().ownerUid !== uid) return res.status(404).json({ error: "No such computer." });
             if (!(d.data().caps && d.data().caps.shell)) return res.status(400).json({ error: "This computer does not allow commands, so it cannot be updated from here. Restart Dwenlite on it and it will update itself." });
-            const site = "https://www.dwenlite.space/dwenlite-agent.mjs"; const plat = String(d.data().platform || "");
+            const site = "https://cogni.dwenlite.space/dwenlite-agent.mjs"; const plat = String(d.data().platform || "");
             const command = plat === "win32"
               ? `$d = Join-Path $env:LOCALAPPDATA 'Dwenlite'; Invoke-WebRequest '${site}' -OutFile "$d\\agent\\new.mjs" -UseBasicParsing; if ((Get-Item "$d\\agent\\new.mjs").Length -lt 50000) { throw 'The download did not look right.' }; Move-Item "$d\\agent\\new.mjs" "$d\\agent\\dwenlite-agent.mjs" -Force; Stop-Process -Id (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId -Force`
               : `D="$HOME/.dwenlite"; curl -fsSL '${site}' -o "$D/agent/new.mjs" && [ "$(wc -c < "$D/agent/new.mjs")" -gt 50000 ] && mv "$D/agent/new.mjs" "$D/agent/dwenlite-agent.mjs" && kill $PPID`;

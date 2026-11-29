@@ -4,7 +4,7 @@ import { Home, Monitor, Brain, SlidersHorizontal, RotateCcw, History, Repeat, Mi
 import toast from 'react-hot-toast';
 import { auth, db } from '../firebase';
 import { doc, onSnapshot } from 'firebase/firestore';
-import { Navigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import ChatAnswer from '../components/ChatAnswer';
 import ActionCard from '../components/home/ActionCard';
 import DevicePanel from '../components/home/DevicePanel';
@@ -93,7 +93,7 @@ function CoinChip() {
     return () => { stop(); off(); };
   }, []);
   if (n === null) return null;
-  return <a href="https://www.dwenlite.space/buy-coins" target="_blank" rel="noreferrer" title="G coins: tap to get more" className="flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-slate-800/70 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:border-amber-400/50"><span className="text-[11px]">G</span>{n}</a>;
+  return <Link to="/coins" title="G coins: tap to get more" className="flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-slate-800/70 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:border-amber-400/50"><span className="text-[11px]">G</span>{n}</Link>;
 }
 
 export default function CogniHome() {
@@ -881,7 +881,7 @@ export default function CogniHome() {
               <p>{m.text}</p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <button type="button" disabled={!m.coins} onClick={() => { coinsOnce.current = true; patch(m.id, { used: true }); send(m.prompt); }} className="rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold hover:bg-violet-500 disabled:opacity-50">{m.used ? 'Sent' : `Keep going with G coins (you have ${m.coins || 0})`}</button>
-                <a href="https://www.dwenlite.space/buy-coins" target="_blank" rel="noreferrer" className="text-xs text-amber-100 underline">Get more coins</a>
+                <Link to="/coins" className="text-xs text-amber-100 underline">Get more coins</Link>
               </div>
             </div>
           );

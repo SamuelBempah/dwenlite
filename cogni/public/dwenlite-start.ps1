@@ -13,7 +13,7 @@ param(
   [string]$Device,
   [string]$Token,
   [string]$Url = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi',
-  [string]$Site = 'https://www.dwenlite.space',
+  [string]$Site = 'https://cogni.dwenlite.space',
   [string]$NodeDir = '',          # folder that contains node.exe, if Node is not installed system-wide
   [switch]$NoShell,
   [switch]$NoGui,

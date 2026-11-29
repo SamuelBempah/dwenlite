@@ -1,11 +1,11 @@
 #!/bin/sh
 # Dwenlite helper for Mac and Linux.
-#   curl -fsSL https://www.dwenlite.space/install.sh | sh -s -- ABCD-EFGH
+#   curl -fsSL https://cogni.dwenlite.space/install.sh | sh -s -- ABCD-EFGH
 # (the code comes from Dwenlite Home > Add a computer; leave it off and you will be asked for it)
 # Installs for the current user only: no admin rights. It starts when you log in and keeps itself up to date.
 set -eu
 
-SITE="${DWENLITE_SITE:-https://www.dwenlite.space}"
+SITE="${DWENLITE_SITE:-https://cogni.dwenlite.space}"
 HOME_DIR="${DWENLITE_HOME:-$HOME/.dwenlite}"
 CODE="${1:-}"
 say() { printf '%s\n' "$*"; }

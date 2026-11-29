@@ -222,7 +222,7 @@ export default function Welcome() {
           </div>
         </Reveal>
         <footer className="mt-10 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-slate-500">
-          <span>© Dwenlite Cogni</span><a href="https://www.dwenlite.space" className="hover:text-slate-300">Dwenlite</a><a href="https://www.dwenlite.space/terms" className="hover:text-slate-300">Terms</a>
+          <span>© Dwenlite Cogni</span><Link to="/terms" className="hover:text-slate-300">Terms &amp; privacy</Link>
         </footer>
       </section>
     </div>
