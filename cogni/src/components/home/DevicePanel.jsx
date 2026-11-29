@@ -61,8 +61,12 @@ function PhoneSelf({ device }) {
     throw new Error('The phone did not answer. Is Termux still open?');
   };
   const go = (key, fn) => async () => { setBusy(key); setMsg({ type: '', text: '' }); try { const out = await fn(); setMsg({ type: 'ok', text: String(out).slice(0, 300) }); } catch (e) { setMsg({ type: 'err', text: e.message }); } finally { setBusy(''); } };
-  const pair = go('pair', () => job('android', { action: 'pair', host: `127.0.0.1:${pairPort.trim()}`, code: code.trim() }, 'Pairing this phone with itself'));
-  const connect = go('connect', () => job('android', { action: 'connect', host: `127.0.0.1:${connPort.trim()}` }, 'Connecting this phone to itself'));
+  // nothing is cut off while typing: a pasted address like 192.168.1.5:37123 gives its port, and spaces in the code are ignored
+  const portOf = (v) => { const m = /:(\d{2,5})\s*$/.exec(String(v).trim()); return m ? m[1] : String(v).replace(/\D/g, ''); };
+  const pp = portOf(pairPort); const cp = portOf(connPort); const cd = String(code).replace(/\D/g, '');
+  const portOk = (x) => x.length >= 2 && x.length <= 5 && Number(x) <= 65535;
+  const pair = go('pair', () => job('android', { action: 'pair', host: `127.0.0.1:${pp}`, code: cd }, 'Pairing this phone with itself'));
+  const connect = go('connect', () => job('android', { action: 'connect', host: `127.0.0.1:${cp}` }, 'Connecting this phone to itself'));
   const test = go('test', async () => { const out = await job('android', { action: 'devices' }, 'Checking the phone'); return /\bdevice\b/.test(out) ? `Connected. ${out.trim()}` : `Not connected yet. ${out.trim()}`; });
   const box = 'w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-violet-500';
   return (
@@ -73,11 +77,12 @@ function PhoneSelf({ device }) {
         <li>Open <b>Settings → About phone</b> and tap <b>Build number</b> 7 times. That turns on Developer options.</li>
         <li>Open <b>Settings → Developer options</b> and turn on <b>Wireless debugging</b>. Tap <b>Allow</b> when it asks about this Wi-Fi network.</li>
         <li>Tap <b>Pair device with pairing code</b>. A 6 digit code and an address like <span className="font-mono">192.168.1.5:37123</span> appear. <b>The code disappears if you leave that screen</b>, so show Cogni next to it with <b>split screen</b>: swipe up and hold to open recent apps, tap the small <b>Settings</b> icon above its card and choose <b>Split screen</b> (on Samsung: <b>Open in pop-up view</b>), then pick your browser for the other half and open Cogni there. Type the code and the number after the colon here:
-          <div className="mt-1.5 grid grid-cols-2 gap-2"><input inputMode="numeric" value={pairPort} onChange={(e) => setPairPort(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="Pairing port, e.g. 37123" className={box} /><input inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="6 digit code" className={box} /></div>
-          <button onClick={pair} disabled={!!busy || pairPort.length < 2 || code.length !== 6} className="mt-1.5 rounded-lg bg-violet-600 px-3 py-1.5 font-semibold hover:bg-violet-500 disabled:opacity-40">{busy === 'pair' ? 'Pairing...' : 'Pair'}</button>
+          <div className="mt-1.5 grid grid-cols-2 gap-2"><input inputMode="numeric" value={pairPort} onChange={(e) => setPairPort(e.target.value)} placeholder="Pairing port, e.g. 37123" className={box} /><input inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} placeholder="6 digit code" className={box} /></div>
+          {(pairPort || code) && <p className="mt-1 text-[11px] text-slate-400">{!portOk(pp) ? 'The pairing port is the number after the colon, usually 5 digits.' : cd.length < 6 ? `The code has 6 digits, you have typed ${cd.length}.` : cd.length > 6 ? `That is ${cd.length} digits. The code has exactly 6, check what you typed.` : 'Looks good.'}</p>}
+          <button onClick={pair} disabled={!!busy || !portOk(pp) || cd.length !== 6} className="mt-1.5 rounded-lg bg-violet-600 px-3 py-1.5 font-semibold hover:bg-violet-500 disabled:opacity-40">{busy === 'pair' ? 'Pairing...' : 'Pair'}</button>
         </li>
         <li>Go back to the main <b>Wireless debugging</b> screen. Under <b>IP address &amp; Port</b> you will see something like <span className="font-mono">192.168.1.5:41234</span>. This number is different from the pairing one. Type the number after the colon:
-          <div className="mt-1.5 flex gap-2"><input inputMode="numeric" value={connPort} onChange={(e) => setConnPort(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="Port, e.g. 41234" className={box} /><button onClick={connect} disabled={!!busy || connPort.length < 2} className="shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 font-semibold hover:bg-violet-500 disabled:opacity-40">{busy === 'connect' ? 'Connecting...' : 'Connect'}</button></div>
+          <div className="mt-1.5 flex gap-2"><input inputMode="numeric" value={connPort} onChange={(e) => setConnPort(e.target.value)} placeholder="Port, e.g. 41234" className={box} /><button onClick={connect} disabled={!!busy || !portOk(cp)} className="shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 font-semibold hover:bg-violet-500 disabled:opacity-40">{busy === 'connect' ? 'Connecting...' : 'Connect'}</button></div>
         </li>
         <li>Check that it worked: <button onClick={test} disabled={!!busy} className="rounded-lg border border-white/20 px-3 py-1 font-semibold hover:bg-white/10 disabled:opacity-40">{busy === 'test' ? 'Checking...' : 'Test'}</button></li>
       </ol>
