@@ -33,6 +33,11 @@ export default function UsageBar({ refreshKey }) {
             <span>Use G coins automatically when the allowance runs out</span>
             <span className={`relative h-5 w-9 shrink-0 rounded-full ${u.autoCoins ? 'bg-emerald-500' : 'bg-slate-600'}`}><span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${u.autoCoins ? 'left-[18px]' : 'left-0.5'}`} /></span>
           </button>
+          <div className="mt-2 rounded-lg bg-slate-900/80 p-2 font-mono text-[11px] text-slate-200">
+            <p>G coins used today: <b>{Number(u.coinsUsedToday || 0).toFixed(2)}</b></p>
+            <p>G coins used in total: <b>{Number(u.coinsUsedTotal || 0).toFixed(2)}</b></p>
+            <p className="text-slate-400">Coins taken from your balance: {u.coinsTaken || 0}</p>
+          </div>
           <p className="mt-2 text-[11px] text-slate-500">Off means it asks you first. Free time never uses coins.</p>
           <a href="/buy-coins" className="mt-2 inline-block text-violet-300 hover:underline">Get more coins</a>
         </div>

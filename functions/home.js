@@ -186,14 +186,14 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
   function meterView(m, p, now) {
     const win = p.windowHours * 3600000; const bucket = Math.floor(now / win); const day = new Date(now).toISOString().slice(0, 10);
     const used = m.bucket === bucket ? m.used || 0 : 0; const dayUsed = m.day === day ? m.dayUsed || 0 : 0;
-    return { bucket, day, used, dayUsed, credit: m.credit || 0, limit: Math.min(p.freePerWindow, p.freePerDay), freeLeft: Math.max(0, Math.min(p.freePerWindow - used, p.freePerDay - dayUsed)), resetsAt: (bucket + 1) * win };
+    return { bucket, day, used, dayUsed, dayPaid: m.payDay === day ? m.dayPaid || 0 : 0, paidTotal: m.paidTotal || 0, coinsTotal: m.coinsTotal || 0, credit: m.credit || 0, limit: Math.min(p.freePerWindow, p.freePerDay), freeLeft: Math.max(0, Math.min(p.freePerWindow - used, p.freePerDay - dayUsed)), resetsAt: (bucket + 1) * win };
   }
   async function usageState(uid) {
     if (await uidIsAdmin(uid)) return { unlimited: true };
     const p = await pricing(); const now = Date.now();
     const [md, cd, st] = await Promise.all([meterRef(uid).get(), coinsRef(uid).get(), getSettings(uid)]);
     const v = meterView(md.exists ? md.data() : {}, p, now);
-    return { unlimited: false, used: Math.round(p.freePerWindow - Math.min(p.freePerWindow, v.freeLeft)), limit: p.freePerWindow, freeLeft: Math.round(v.freeLeft), credit: Math.round(v.credit), resetsAt: v.resetsAt, coins: cd.exists ? Number(cd.data().gCoins) || 0 : 0, pointsPerCoin: p.pointsPerCoin, autoCoins: st.autoCoins === true, dayLeft: Math.max(0, Math.round(p.freePerDay - v.dayUsed)) };
+    return { unlimited: false, used: Math.round(p.freePerWindow - Math.min(p.freePerWindow, v.freeLeft)), limit: p.freePerWindow, freeLeft: Math.round(v.freeLeft), credit: Math.round(v.credit), resetsAt: v.resetsAt, coins: cd.exists ? Number(cd.data().gCoins) || 0 : 0, pointsPerCoin: p.pointsPerCoin, autoCoins: st.autoCoins === true, coinsUsedToday: v.dayPaid / p.pointsPerCoin, coinsUsedTotal: v.paidTotal / p.pointsPerCoin, coinsTaken: v.coinsTotal, dayLeft: Math.max(0, Math.round(p.freePerDay - v.dayUsed)) };
   }
   // takes points from the free bar, then from coins already turned into credit, then (only if allowed) turns one more coin into credit
   async function charge(uid, pts, { coins = false } = {}) {
@@ -204,9 +204,10 @@ const DAILY = { free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, ro
       const m = md.exists ? md.data() : {}; const v = meterView(m, p, now);
       let rem = pts; const take = Math.min(rem, v.freeLeft); rem -= take;
       let credit = v.credit; const fromCredit = Math.min(credit, rem); credit -= fromCredit; rem -= fromCredit;
-      let spent = 0;
+      let spent = 0; const startRem = rem;
       if (rem > 0 && coins) { const have = cd.exists ? Number(cd.data().gCoins) || 0 : 0; const need = Math.ceil(rem / p.pointsPerCoin); if (have >= need) { tx.set(cr, { gCoins: have - need }, { merge: true }); credit += need * p.pointsPerCoin - rem; rem = 0; spent = need; } }
-      tx.set(mr, { bucket: v.bucket, used: v.used + take, day: v.day, dayUsed: v.dayUsed + take, credit, updatedAt: now }, { merge: true });
+      const paid = startRem - rem; // the part that coins (or credit left from coins) covered
+      tx.set(mr, { bucket: v.bucket, used: v.used + take, day: v.day, dayUsed: v.dayUsed + take, credit, payDay: v.day, dayPaid: v.dayPaid + paid, paidTotal: v.paidTotal + paid, coinsTotal: v.coinsTotal + spent, updatedAt: now }, { merge: true });
       return { ok: rem <= 0, coinsSpent: spent };
     });
   }
