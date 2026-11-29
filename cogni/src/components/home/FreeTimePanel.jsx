@@ -50,8 +50,8 @@ export default function FreeTimePanel({ devices, onClose, onTalk, onFree }) {
                   <select value={a.every} onChange={(e) => save({ every: Number(e.target.value) })} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white">{EVERY.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
                 </label>
                 <div className="flex gap-2 text-xs text-slate-400">
-                  <label className="flex-1">Quiet from<input type="time" value={a.quietFrom} onChange={(e) => save({ quietFrom: e.target.value })} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" /></label>
-                  <label className="flex-1">until<input type="time" value={a.quietTo} onChange={(e) => save({ quietTo: e.target.value })} className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" /></label>
+                  <label className="min-w-0 flex-1">Quiet from<input type="time" value={a.quietFrom} onChange={(e) => save({ quietFrom: e.target.value })} className="mt-1 w-full min-w-0 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" /></label>
+                  <label className="min-w-0 flex-1">until<input type="time" value={a.quietTo} onChange={(e) => save({ quietTo: e.target.value })} className="mt-1 w-full min-w-0 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" /></label>
                 </div>
                 <label className="block text-xs text-slate-400">Things you think it might enjoy (optional)
                   <textarea defaultValue={a.interests} onBlur={(e) => e.target.value !== a.interests && save({ interests: e.target.value })} rows={2} placeholder="space, football, new music..." className="mt-1 w-full resize-none rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white" />

@@ -6,7 +6,7 @@ const left = (t) => { const m = Math.max(1, Math.round((t - Date.now()) / 60000)
 
 // How much of the free allowance is used. It refills every few hours; after that, G coins keep it going (only when the person agrees).
 export default function UsageBar({ refreshKey }) {
-  const [u, setU] = useState(null); const [open, setOpen] = useState(false); const box = useRef(null);
+  const [u, setU] = useState(null); const [open, setOpen] = useState(false); const [top, setTop] = useState(64); const box = useRef(null);
   const load = useCallback(() => homeCall('usage_get').then(setU).catch(() => {}), []);
   useEffect(() => { load(); const t = setInterval(load, refreshKey ? 4000 : 30000); return () => clearInterval(t); }, [load, refreshKey]); // quicker while a task is running
   useEffect(() => {
@@ -20,12 +20,12 @@ export default function UsageBar({ refreshKey }) {
   const toggleAuto = async () => { const next = !u.autoCoins; setU({ ...u, autoCoins: next }); try { await homeCall('usage_set', { autoCoins: next }); } catch { load(); } };
   return (
     <div ref={box} className="relative shrink-0">
-      <button type="button" onClick={() => { setOpen((o) => !o); load(); }} aria-label={`Usage, ${pct}% used`} title="Usage" className="flex items-center gap-2 rounded-full border border-white/10 bg-slate-800/70 px-3 py-1.5 hover:border-violet-500/50">
+      <button type="button" onClick={() => { if (box.current) setTop(Math.round(box.current.getBoundingClientRect().bottom) + 8); setOpen((o) => !o); load(); }} aria-label={`Usage, ${pct}% used`} title="Usage" className="flex items-center gap-2 rounded-full border border-white/10 bg-slate-800/70 px-3 py-1.5 hover:border-violet-500/50">
         <Gauge size={14} className="text-slate-300" />
         <span className="block h-2 w-10 overflow-hidden rounded-full bg-slate-700 sm:w-16"><span className={`block h-full rounded-full transition-[width] duration-500 ${color}`} style={{ width: `${Math.max(pct, 3)}%` }} /></span>
       </button>
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-64 rounded-2xl border border-white/10 bg-[#17171f] p-3 text-xs text-slate-300 shadow-2xl">
+        <div style={{ top }} className="fixed inset-x-3 z-50 max-h-[80dvh] overflow-y-auto rounded-2xl border border-white/10 bg-[#17171f] p-3 text-xs text-slate-300 shadow-2xl sm:inset-x-auto sm:right-4 sm:w-72">
           <p className="mb-1 text-sm font-semibold text-white">{pct}% of your free allowance used</p>
           <p>{pct >= 100 ? 'Used up. ' : ''}Refills in {left(u.resetsAt)}.</p>
           <p className="mt-1">You have <b className="text-white">{u.coins}</b> G coins{u.credit > 0 ? ` and a little left over from coins you already used` : ''}.</p>

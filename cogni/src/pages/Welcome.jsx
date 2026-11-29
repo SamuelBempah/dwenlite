@@ -129,7 +129,7 @@ export default function Welcome() {
         <div className="flex items-center gap-2">
           {installBtn}
           {!signed && <Link to="/login" className="rounded-xl px-3 py-2 text-sm text-slate-300 hover:text-white">Sign in</Link>}
-          <button onClick={start} className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-200">{signed ? 'Open Cogni' : 'Start free'}</button>
+          <button onClick={start} className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-200">{signed ? 'Dashboard' : 'Start free'}</button>
         </div>
       </header>
 
@@ -145,7 +145,7 @@ export default function Welcome() {
           </h1>
           <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 1.1 }} className="mt-5 max-w-lg text-base text-slate-300 sm:text-lg">Ask in plain words. Cogni works on your own computer and phone, keeps going while you are away, and you only pay for what you use.</motion.p>
           <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 1.3 }} className="mt-7 flex flex-wrap items-center gap-3">
-            <button onClick={start} className="group inline-flex items-center gap-2 rounded-2xl bg-violet-600 px-6 py-3 text-base font-semibold shadow-lg shadow-violet-900/40 hover:bg-violet-500">{signed ? 'Open Cogni' : 'Start free'} <ArrowRight size={18} className="transition-transform group-hover:translate-x-1" /></button>
+            <button onClick={start} className="group inline-flex items-center gap-2 rounded-2xl bg-violet-600 px-6 py-3 text-base font-semibold shadow-lg shadow-violet-900/40 hover:bg-violet-500">{signed ? 'Dashboard' : 'Start free'} <ArrowRight size={18} className="transition-transform group-hover:translate-x-1" /></button>
             <a href="#how" className="rounded-2xl border border-white/15 px-5 py-3 text-base text-slate-200 hover:bg-white/5">See what it does</a>
           </motion.div>
           <p className="mt-4 text-xs text-slate-500">Free to start. No card needed. Works as an app on your phone and computer.</p>
@@ -218,7 +218,7 @@ export default function Welcome() {
             <motion.div animate={{ y: [0, -10, 0] }} transition={{ repeat: Infinity, duration: 4, ease: 'easeInOut' }} className="mb-4 inline-block"><DwenLogo size={64} /></motion.div>
             <h2 className="text-3xl font-extrabold sm:text-5xl">Ready to hand it <span className={grad}>off?</span></h2>
             <p className="mx-auto mt-3 max-w-md text-slate-300">Sign in, ask for something, and watch Cogni do it. Add your computer whenever you want it to take control.</p>
-            <button onClick={start} className="mt-6 inline-flex items-center gap-2 rounded-2xl bg-white px-7 py-3.5 text-base font-semibold text-slate-900 hover:bg-slate-200">{signed ? 'Open Cogni' : 'Start free'} <ArrowRight size={18} /></button>
+            <button onClick={start} className="mt-6 inline-flex items-center gap-2 rounded-2xl bg-white px-7 py-3.5 text-base font-semibold text-slate-900 hover:bg-slate-200">{signed ? 'Dashboard' : 'Start free'} <ArrowRight size={18} /></button>
           </div>
         </Reveal>
         <footer className="mt-10 flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-slate-500">

@@ -167,7 +167,7 @@ export default function CogniHome() {
   devicesRef.current = devices;
   modeRef.current = mode;
 
-  const sendChecked = useRef(false); const inst = useInstall(); const coinsOnce = useRef(false); const [free, setFree] = useState({ on: false, busy: false }); const autoOpened = useRef(false); const [tasks, setTasks] = useState([]); const [target, setTarget] = useState(null); const sideRuns = useRef(new Set()); const convoUserId = useRef(null); const sayWait = useRef([]);
+  const sendChecked = useRef(false); const [moreTop, setMoreTop] = useState(64); const inst = useInstall(); const [instHide, setInstHide] = useState(false); const [iosTip, setIosTip] = useState(false); const coinsOnce = useRef(false); const [free, setFree] = useState({ on: false, busy: false }); const autoOpened = useRef(false); const [tasks, setTasks] = useState([]); const [target, setTarget] = useState(null); const sideRuns = useRef(new Set()); const convoUserId = useRef(null); const sayWait = useRef([]);
   useEffect(() => { try { const d = sessionStorage.getItem('dw_draft'); if (d) { sessionStorage.removeItem('dw_draft'); setInput(d); } } catch { /* nothing to restore */ } }, []);
   // Free time: show at the top when it is switched on, and more strongly while it is having its turn
   useEffect(() => {
@@ -775,8 +775,8 @@ export default function CogniHome() {
     <Motion>
     <div className="home-root flex h-dvh flex-col bg-[#09090f] text-white">
       {/* top bar */}
-      <div className="flex items-center gap-2 border-b border-white/10 px-3 py-2.5 md:px-6">
-        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-white/10 px-3 py-2.5 md:px-6">
+        <div className="flex min-w-[2.5rem] flex-1 items-center gap-2.5">
           <motion.span initial={{ scale: 0.6, rotate: -20, opacity: 0 }} animate={{ scale: 1, rotate: 0, opacity: 1 }} whileHover={{ scale: 1.08, rotate: -6 }} whileTap={{ scale: 0.92 }} transition={spring} className="inline-flex shrink-0"><DwenLogo size={36} /></motion.span>
           <div className="hidden min-w-0 sm:block">
             <p className="truncate font-bold leading-tight">Cogni</p>
@@ -794,12 +794,12 @@ export default function CogniHome() {
         {/* phone: the main things stay, the rest live in one menu */}
         <IconBtn icon={Radio} anim="pulse" onClick={() => setPanel('remote')} aria-label="Remote" title="See and control what is running" className={`rounded-full border p-2 transition-colors ${live ? 'border-violet-400/60 bg-violet-500/20 text-violet-200' : 'border-white/10 bg-slate-800/70 hover:border-violet-500/50'}`} />
         <div className="relative sm:hidden">
-          <IconBtn icon={MoreHorizontal} anim="pop" onClick={() => setMoreOpen((o) => !o)} aria-label="More" aria-expanded={moreOpen} className="rounded-full border border-white/10 bg-slate-800/70 p-2" />
+          <IconBtn icon={MoreHorizontal} anim="pop" onClick={(e) => { setMoreTop(Math.round(e.currentTarget.getBoundingClientRect().bottom) + 8); setMoreOpen((o) => !o); }} aria-label="More" aria-expanded={moreOpen} className="rounded-full border border-white/10 bg-slate-800/70 p-2" />
           <AnimatePresence>
             {moreOpen && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setMoreOpen(false)} />
-                <motion.div initial={{ opacity: 0, y: -6, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6, scale: 0.97 }} transition={{ duration: 0.14 }} className="absolute right-0 top-full z-50 mt-2 w-56 overflow-hidden rounded-2xl border border-white/10 bg-[#17171f] p-1.5 shadow-2xl">
+                <motion.div initial={{ opacity: 0, y: -6, scale: 0.97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -6, scale: 0.97 }} transition={{ duration: 0.14 }} style={{ top: moreTop }} className="fixed right-3 z-50 w-56 overflow-hidden rounded-2xl border border-white/10 bg-[#17171f] p-1.5 shadow-2xl">
                   {[[MessagesSquare, 'Earlier chats', () => setPanel('chats')], [CalendarCheck, 'Today', () => setPanel('today')], [Repeat, 'Routines', () => { setRoutineDraft(null); setPanel('routines'); }], [History, 'Activity', () => setPanel('activity')], ...(inst.canInstall ? [[Download, 'Install app', () => inst.install()]] : []), [Sparkles, 'Free time', () => setPanel('freetime')], [Brain, 'What it remembers', () => setPanel('memory')], [SlidersHorizontal, 'Settings', () => setPanel('settings')], [RotateCcw, 'New chat', newChat]].map(([Ic, label, fn]) => (
                     <button key={label} onClick={() => { setMoreOpen(false); fn(); }} className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-slate-200 hover:bg-white/10"><Ic size={17} className="text-violet-300" /> {label}</button>
                   ))}
@@ -837,6 +837,14 @@ export default function CogniHome() {
       )}
       </AnimatePresence>
 
+      {(inst.canInstall || inst.needsHelp) && !instHide && (
+        <div className="flex items-center gap-2.5 border-b border-white/10 bg-violet-600/15 px-3 py-2 text-xs sm:text-sm">
+          <DwenLogo size={26} />
+          <span className="min-w-0 flex-1 text-violet-50">{iosTip ? 'Tap the Share button in Safari, then choose Add to Home Screen.' : 'Install Cogni on this device for one-tap access.'}</span>
+          <button type="button" onClick={() => (inst.canInstall ? inst.install() : setIosTip((v) => !v))} className="shrink-0 rounded-lg bg-violet-600 px-3 py-1.5 font-semibold hover:bg-violet-500">{iosTip ? 'Got it' : 'Install'}</button>
+          <button type="button" onClick={() => setInstHide(true)} aria-label="Hide" className="shrink-0 rounded-md p-1 text-violet-200 hover:bg-white/10"><X size={16} /></button>
+        </div>
+      )}
       {free.on && (
         <button type="button" onClick={() => setPanel('freetime')} className={`flex w-full items-center justify-center gap-2 border-b px-3 py-1.5 text-xs ${free.busy ? 'border-violet-400/40 bg-violet-600/25 text-violet-100' : 'border-white/10 bg-slate-900/70 text-slate-300'}`}>
           <span className={`h-2 w-2 rounded-full ${free.busy ? 'animate-pulse bg-violet-300' : 'bg-emerald-400'}`} />
