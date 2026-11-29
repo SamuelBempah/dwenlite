@@ -113,7 +113,7 @@ export default function Welcome() {
   const start = () => nav(signed ? '/app' : '/login');
   const inst = useInstall(); const [iosHelp, setIosHelp] = useState(false);
   const installBtn = (inst.canInstall || inst.needsHelp) && (
-    <button onClick={() => (inst.canInstall ? inst.install() : setIosHelp((v) => !v))} className="flex items-center gap-1.5 rounded-xl border border-white/15 px-3 py-2 text-sm text-slate-200 hover:bg-white/5"><Download size={15} /> <span className="hidden sm:inline">Install app</span><span className="sm:hidden">Install</span></button>
+    <button onClick={() => (inst.canInstall ? inst.install() : setIosHelp((v) => !v))} aria-label="Install app" className="flex shrink-0 items-center gap-1.5 rounded-xl border border-white/15 px-2.5 py-2 text-sm text-slate-200 hover:bg-white/5 sm:px-3"><Download size={16} /> <span className="hidden sm:inline">Install app</span></button>
   );
   return (
     <div className="relative min-h-dvh overflow-x-hidden bg-[#09090f] text-white">
@@ -124,12 +124,12 @@ export default function Welcome() {
         <div className="absolute -right-32 top-40 h-[28rem] w-[28rem] rounded-full bg-fuchsia-600/15 blur-[120px]" style={{ animation: 'cg-drift 18s ease-in-out infinite reverse' }} />
       </div>
 
-      <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-5 py-4">
-        <Link to="/" className="flex items-center gap-2.5"><DwenLogo size={34} /><span className="text-lg font-extrabold tracking-tight">Dwenlite <span className={grad}>Cogni</span></span></Link>
-        <div className="flex items-center gap-2">
+      <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-4 sm:px-5">
+        <Link to="/" className="flex shrink-0 items-center gap-2.5"><DwenLogo size={34} /><span className="whitespace-nowrap text-lg font-extrabold tracking-tight max-[339px]:hidden"><span className="max-[400px]:hidden">Dwenlite </span><span className={grad}>Cogni</span></span></Link>
+        <div className="flex items-center gap-1.5 sm:gap-2">
           {installBtn}
-          {!signed && <Link to="/login" className="rounded-xl px-3 py-2 text-sm text-slate-300 hover:text-white">Sign in</Link>}
-          <button onClick={start} className="rounded-xl bg-white px-4 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-200">{signed ? 'Dashboard' : 'Start free'}</button>
+          {!signed && <Link to="/login" className="whitespace-nowrap rounded-xl px-2 py-2 text-sm text-slate-300 hover:text-white sm:px-3">Sign in</Link>}
+          <button onClick={start} className="whitespace-nowrap rounded-xl bg-white px-3.5 py-2 text-sm font-semibold text-slate-900 hover:bg-slate-200 sm:px-4">{signed ? 'Dashboard' : 'Start free'}</button>
         </div>
       </header>
 

@@ -951,7 +951,7 @@ export default function CogniHome() {
             {!vision && <span className="text-[11px] text-amber-300/80">No image model set: only text in pictures can be read.</span>}
           </div>
         )}
-        <div className="flex items-end gap-2">
+        <div className="flex flex-wrap items-end gap-2 sm:flex-nowrap">
           <input ref={fileRef} type="file" multiple className="hidden" onChange={(e) => { addPicked(e.target.files); e.target.value = ''; }} />
           <input ref={camRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { addImages(e.target.files); e.target.value = ''; }} />
           <IconBtn icon={Paperclip} size={20} anim="tilt" onClick={() => fileRef.current?.click()} aria-label="Attach an image or a file" title="Attach an image, or send a file to your computer" className="rounded-xl p-2.5 text-slate-400 hover:bg-white/10 hover:text-white" />
@@ -965,12 +965,14 @@ export default function CogniHome() {
             onPaste={(e) => { const f = Array.from(e.clipboardData?.files || []); if (f.length) { e.preventDefault(); addImages(f); } }}
             rows={1}
             placeholder={isMobile ? (live ? 'Tell it something new...' : 'Ask me anything...') : (live ? 'Tell it something new while it works...' : 'Ask me anything, or tell me what to do on your computer...')}
-            className="max-h-40 min-h-[2.75rem] flex-1 resize-none rounded-2xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm outline-none focus:border-violet-500"
+            className="max-h-40 min-h-[2.75rem] min-w-0 flex-1 resize-none rounded-2xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm outline-none focus:border-violet-500 max-sm:order-first max-sm:min-h-[3.25rem] max-sm:basis-full"
           />
+          <div className="flex items-end gap-2 max-sm:ml-auto">
           {live && input.trim() && <button type="button" onClick={sendParallel} title="Start this as a separate task, next to the one that is running" aria-label="Send now as a separate task" className="rounded-xl border border-violet-500/60 px-3 py-3 text-xs font-semibold text-violet-200 hover:bg-violet-500/10">Send now</button>}
           {busy && !live
             ? <motion.button key="stop" initial={{ scale: 0.6, opacity: 0 }} animate={{ scale: [1, 1.07, 1], opacity: 1 }} transition={{ scale: { repeat: Infinity, duration: 1.4 }, opacity: { duration: 0.15 } }} whileTap={{ scale: 0.88 }} onClick={stopNow} aria-label="Stop" className="rounded-xl bg-red-600 p-3 hover:bg-red-500"><Square size={18} fill="currentColor" /></motion.button>
             : <IconBtn key="send" icon={Send} size={18} anim="fly" onClick={() => send()} disabled={!input.trim() && !images.length} aria-label="Send" className="rounded-xl bg-violet-600 p-3 hover:bg-violet-500 disabled:opacity-40" />}
+          </div>
         </div>
       </div>
 
