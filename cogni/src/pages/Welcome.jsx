@@ -105,7 +105,6 @@ const ROWS = [
   ['Pricing', 'Free allowance every 5 hours, then small G coin top-ups', 'Free tier, monthly plan for more', 'Free tier, monthly plan for more'],
   ['Works while you are away', 'Yes: waits for jobs, and has optional free time with a journal', 'Mostly replies when you write', 'Mostly replies when you write'],
   ['Where it works', 'Your own PC and phone, live and stoppable', 'Mainly in its own cloud', 'Mainly in its own cloud'],
-  ['Made for', 'Students and everyday people in Africa', 'A global audience', 'A global audience'],
 ];
 
 export default function Welcome() {
