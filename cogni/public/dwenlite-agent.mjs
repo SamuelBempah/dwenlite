@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.28.0';
+export const VERSION = '2.29.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1565,7 +1565,25 @@ export function createAgent(opts) {
     });
     seeChain = job.catch(() => {}); return job;
   }
+  // Reading text off the screen: this computer's own text reader (free and instant) is tried first. The online image model is only used when the question is about how things look, or when the text reader could not read enough.
+  async function ocrFirst({ image, mime, look }) {
+    if (!IS_WIN || localVis.mode === 'first') return null;
+    const l = String(look || '').toLowerCase();
+    const wantsText = /\b(read|text|says?|said|message|messages|title|number|name|ocr|caption|subject|sender|unread|words?|written)\b/.test(l);
+    const needsLook = /\b(colou?rs?|icons?|image|pictures?|photos?|where|click|buttons?|layout|looks? like|logo|chart|graph|video|face|shows?|describe)\b/.test(l);
+    if (!wantsText || needsLook) return null;
+    let sm; try { sm = await shrinkForLocal(image, mime || 'image/jpeg', 1600); } catch { return null; }
+    try {
+      const ocr = (await windowsOcr(sm.file)).trim();
+      const letters = (ocr.match(/[\p{L}\p{N}]/gu) || []).length;
+      const words = ocr.split(/\s+/).filter((w) => w.length > 1).length;
+      if (ocr.length < 60 || words < 8 || letters / Math.max(1, ocr.length) < 0.6) return null; // too little or too messy: let the image model look
+      log('read the screen text on this computer (no online image model needed)');
+      return { text: `(Text read from the screen by this computer's text reader:)\n${ocr.slice(0, 6000)}` };
+    } finally { for (const f of sm.cleanup || []) { try { fs.unlinkSync(f); } catch { /* gone */ } } }
+  }
   async function see(args) {
+    try { const quick = await ocrFirst(args); if (quick) return quick; } catch { /* fall through to the image model */ }
     let localErr = null;
     if (localVis.mode === 'first') { // this computer's own model first; if it is missing, fails or is too slow (2.5 minutes), the online ones take over
       try { return await localSee(args, { needModel: true, timeoutMs: 150000 }); } catch (e) { localErr = e; log('local picture reading did not work, using the online model: ' + clip(e.message, 160)); }

@@ -273,6 +273,9 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
   // ---- vision: one image model, Qwen on OpenRouter (paid per use, about a third of a cent per picture), turns pictures into text that DeepSeek can use ----
   const OPENROUTER_API_KEY = defineString("OPENROUTER_API_KEY", { default: "none" });
   const OPENROUTER_VISION_MODEL = defineString("OPENROUTER_VISION_MODEL", { default: "qwen/qwen3-vl-32b-instruct" });
+  // the main chat brain: DeepSeek V4.1 Flash through OpenRouter (cheap and strong); if it fails, DeepSeek's own API answers instead. Set CHAT_MODEL=none to turn it off.
+  const CHAT_MODEL = defineString("CHAT_MODEL", { default: "deepseek/deepseek-v4.1-flash" });
+  let orDownUntil = 0; // after a failure OpenRouter is skipped for a few minutes so chats do not wait on it
   const VISION_DAILY_MAX = defineString("VISION_DAILY_MAX", { default: "3000" }); // a safety cap on how many pictures are read per day, across everyone
 
   const real = (v) => { const t = String(v == null ? "" : v).trim(); return t && t.toLowerCase() !== "none" ? t : ""; }; // "none" means not set (it stops the deploy from asking)
@@ -918,11 +921,24 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
           try { await enqueueTask({ runId, googleToken: ctx.googleToken || "" }); return; } catch (e) { await finish("error", "The task took too long and could not be continued."); return; }
         }
         trimOld(messages); messages = repairMsgs(messages);
-        const ask = (eng) => axios.post("https://api.deepseek.com/chat/completions", { model: eng, messages, tools, tool_choice: "auto", max_tokens: Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 4000 : 0), ...(eng === "deepseek-reasoner" ? {} : { temperature: 0.3, frequency_penalty: 0.3 }) }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: eng === "deepseek-reasoner" ? 280000 : 150000 });
+        const askDeepseek = (eng) => axios.post("https://api.deepseek.com/chat/completions", { model: eng, messages, tools, tool_choice: "auto", max_tokens: Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 4000 : 0), ...(eng === "deepseek-reasoner" ? {} : { temperature: 0.3, frequency_penalty: 0.3 }) }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: eng === "deepseek-reasoner" ? 280000 : 150000 });
+        const orModel = real(CHAT_MODEL.value()); const orOn = !!(orModel && real(OPENROUTER_API_KEY.value()) && Date.now() > orDownUntil);
+        const ask = async (eng) => {
+          if (orOn && eng === "deepseek-chat") {
+            try {
+              const mx = Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 4000 : 0);
+              return await axios.post("https://openrouter.ai/api/v1/chat/completions", { model: orModel, messages, tools, tool_choice: "auto", max_tokens: mx, temperature: 0.3, frequency_penalty: 0.3, usage: { include: true } }, { headers: { Authorization: `Bearer ${real(OPENROUTER_API_KEY.value())}`, "Content-Type": "application/json", "HTTP-Referer": "https://cogni.dwenlite.space", "X-Title": "Dwenlite Cogni" }, timeout: 120000 });
+            } catch (e) {
+              const st = e.response && e.response.status; orDownUntil = Date.now() + (st === 400 ? 0 : 5 * 60000);
+              logger.warn("OpenRouter chat failed, using DeepSeek directly", st, JSON.stringify((e.response && e.response.data) || e.message).slice(0, 300));
+            }
+          }
+          return askDeepseek(eng);
+        };
         let r;
         try { r = await ask(engine); }
         catch (e) { if (engine !== "deepseek-chat" && e.response && e.response.status >= 400 && e.response.status < 500 && e.response.status !== 402 && e.response.status !== 429) { engine = "deepseek-chat"; mcfg = { ...mcfg, name: `${mcfg.name} (standard mode)` }; logger.warn("deep model refused the request, using the standard one", e.response.status); r = await ask(engine); } else if (e.response && [400, 413, 422].includes(e.response.status)) { logger.warn("AI refused the conversation, shortening it and retrying", runId, e.response.status, JSON.stringify(e.response.data || "").slice(0, 300)); messages = repairMsgs(shrinkMsgs(messages)); r = await ask(engine); } else throw e; }
-        const u = r.data.usage || {}; tokens.calls++; tokens.input += Number(u.prompt_tokens) || 0; tokens.cached += Number(u.prompt_cache_hit_tokens) || 0; tokens.output += Number(u.completion_tokens) || 0;
+        const u = r.data.usage || {}; if (u.prompt_cache_hit_tokens == null && u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens != null) u.prompt_cache_hit_tokens = u.prompt_tokens_details.cached_tokens; tokens.calls++; tokens.input += Number(u.prompt_tokens) || 0; tokens.cached += Number(u.prompt_cache_hit_tokens) || 0; tokens.output += Number(u.completion_tokens) || 0;
         const stepPts = (await pointsFor({ input: u.prompt_tokens, cached: u.prompt_cache_hit_tokens, output: u.completion_tokens })) * mcfg.mult * ecfg.mult; ptsTotal += stepPts; await ref.update({ points: ptsTotal }).catch(() => {});
         const pay = await charge(uid, stepPts, { coins: !!run.payCoins });
         if (!pay.ok) { await finish("done", "I have used up your allowance for now, so I am stopping here. It refills in a few hours, or you can keep going with G coins."); return; }
