@@ -879,6 +879,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     const linkedG = await googleLinked(uid);
     const tools = TOOLS.filter((t) => t.function.name !== "run_js" && (!t.function.name.startsWith("google_") || ctx.googleToken || linkedG));
     const shouldStop = async () => !!(await ref.get()).data().stop;
+    let lastSig = ""; let sameRuns = 0; let lastSaid = "";
     try {
       for (; step < run.maxSteps; step++) {
         const cur = (await ref.get()).data();
@@ -890,7 +891,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
           try { await enqueueTask({ runId, googleToken: ctx.googleToken || "" }); return; } catch (e) { await finish("error", "The task took too long and could not be continued."); return; }
         }
         trimOld(messages);
-        const ask = (eng) => axios.post("https://api.deepseek.com/chat/completions", { model: eng, messages, tools, tool_choice: "auto", max_tokens: Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 6000 : 0), ...(eng === "deepseek-reasoner" ? {} : { temperature: 0.3 }) }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: eng === "deepseek-reasoner" ? 280000 : 150000 });
+        const ask = (eng) => axios.post("https://api.deepseek.com/chat/completions", { model: eng, messages, tools, tool_choice: "auto", max_tokens: Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 6000 : 0), ...(eng === "deepseek-reasoner" ? {} : { temperature: 0.3, frequency_penalty: 0.3 }) }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: eng === "deepseek-reasoner" ? 280000 : 150000 });
         let r;
         try { r = await ask(engine); }
         catch (e) { if (engine !== "deepseek-chat" && e.response && e.response.status >= 400 && e.response.status < 500 && e.response.status !== 402 && e.response.status !== 429) { engine = "deepseek-chat"; mcfg = { ...mcfg, name: `${mcfg.name} (standard mode)` }; logger.warn("deep model refused the request, using the standard one", e.response.status); r = await ask(engine); } else throw e; }
@@ -901,8 +902,19 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
         const msg = r.data.choices[0].message || {};
         const calls = (msg.tool_calls || []).slice(0, 6);
         messages.push({ role: "assistant", content: msg.content || "", ...(calls.length ? { tool_calls: calls } : {}) });
-        if (msg.content && msg.content.trim()) await emit({ type: "text", text: clip(msg.content, 12000) });
-        if (!calls.length) { await finish("done", String(msg.content || "").trim()); return; }
+        const said = String(msg.content || "").trim();
+        if (said && said !== lastSaid) await emit({ type: "text", text: clip(msg.content, 12000) });
+        if (said) lastSaid = said;
+        if (!calls.length) { await finish("done", said); return; }
+        // loop guard: the same tool call(s) again and again means it is stuck, so stop it repeating itself
+        const sig = calls.map((c) => `${c.function.name}:${c.function.arguments}`).join("|");
+        sameRuns = sig === lastSig ? sameRuns + 1 : 0; lastSig = sig;
+        if (sameRuns >= 4) { await finish("done", said ? `${said}\n\n(I kept repeating the same step, so I stopped. Tell me what to try differently.)` : "I kept repeating the same step without getting anywhere, so I stopped. Tell me what to try differently, or what you can see on your side."); return; }
+        if (sameRuns >= 2) {
+          for (const c of calls) messages.push({ role: "tool", tool_call_id: c.id, content: "Not run: you already made this exact call several times with the same result. Do NOT repeat it or repeat your last message. Try a different approach, or tell the owner plainly what is blocking you and stop." });
+          await ref.update({ step: step + 1, msgs: JSON.stringify(compact(messages)), trail: JSON.stringify(trail.slice(-40)) });
+          continue;
+        }
         for (const c of calls) {
           let args = {}; try { args = JSON.parse(c.function.arguments || "{}"); } catch (e) { /* bad json */ }
           const name = c.function.name;
