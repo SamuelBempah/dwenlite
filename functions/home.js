@@ -838,6 +838,32 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
 
   // keeps long jobs cheap: when the conversation gets big, old tool results are cut down once (and stay cut, so the AI's cache of the start keeps working)
   const TRIM_AT = 120000;
+  // make a conversation valid for the AI again: every tool call needs its answer, and no answer may be left without its call
+  function repairMsgs(msgs) {
+    const out = [];
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i];
+      if (m.role === "assistant" && m.tool_calls && m.tool_calls.length) {
+        out.push(m); const got = new Map(); let j = i + 1;
+        while (j < msgs.length && msgs[j].role === "tool") { got.set(msgs[j].tool_call_id, msgs[j]); j++; }
+        for (const c of m.tool_calls) out.push(got.get(c.id) || { role: "tool", tool_call_id: c.id, content: "No result was recorded for this step." });
+        i = j - 1;
+      } else if (m.role === "tool") continue;
+      else out.push(m);
+    }
+    return out;
+  }
+  // last resort when the AI refuses the conversation (too long or broken): keep the start and the latest turns, shorten the rest
+  function shrinkMsgs(msgs) {
+    const head = msgs.filter((m, i) => i === 0 && m.role === "system");
+    let rest = msgs.slice(head.length);
+    const firstUser = rest.findIndex((m) => m.role === "user");
+    const keepFirst = firstUser >= 0 ? [rest[firstUser]] : [];
+    let tail = rest.slice(-10); while (tail.length && tail[0].role === "tool") tail = tail.slice(1);
+    const body = [...keepFirst, ...tail.filter((m) => m !== keepFirst[0])];
+    for (const m of body) if (typeof m.content === "string" && m.content.length > 2500) m.content = m.content.slice(0, 2500) + "\n...[shortened]";
+    return [...head, ...body, { role: "user", content: "[Note: the earlier part of this conversation was shortened. Carry on from the latest steps. Do not repeat what you already did; if something keeps failing, try a different approach.]" }];
+  }
   function trimOld(msgs) {
     let size = 0; for (const m of msgs) size += (m.content || "").length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0);
     if (size <= TRIM_AT) return false;
@@ -890,11 +916,11 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
           await ref.update({ msgs: JSON.stringify(compact(messages)), step, status: "running", trail: JSON.stringify(trail.slice(-40)) });
           try { await enqueueTask({ runId, googleToken: ctx.googleToken || "" }); return; } catch (e) { await finish("error", "The task took too long and could not be continued."); return; }
         }
-        trimOld(messages);
+        trimOld(messages); messages = repairMsgs(messages);
         const ask = (eng) => axios.post("https://api.deepseek.com/chat/completions", { model: eng, messages, tools, tool_choice: "auto", max_tokens: Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 6000 : 0), ...(eng === "deepseek-reasoner" ? {} : { temperature: 0.3, frequency_penalty: 0.3 }) }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: eng === "deepseek-reasoner" ? 280000 : 150000 });
         let r;
         try { r = await ask(engine); }
-        catch (e) { if (engine !== "deepseek-chat" && e.response && e.response.status >= 400 && e.response.status < 500 && e.response.status !== 402 && e.response.status !== 429) { engine = "deepseek-chat"; mcfg = { ...mcfg, name: `${mcfg.name} (standard mode)` }; logger.warn("deep model refused the request, using the standard one", e.response.status); r = await ask(engine); } else throw e; }
+        catch (e) { if (engine !== "deepseek-chat" && e.response && e.response.status >= 400 && e.response.status < 500 && e.response.status !== 402 && e.response.status !== 429) { engine = "deepseek-chat"; mcfg = { ...mcfg, name: `${mcfg.name} (standard mode)` }; logger.warn("deep model refused the request, using the standard one", e.response.status); r = await ask(engine); } else if (e.response && [400, 413, 422].includes(e.response.status)) { logger.warn("AI refused the conversation, shortening it and retrying", runId, e.response.status, JSON.stringify(e.response.data || "").slice(0, 300)); messages = repairMsgs(shrinkMsgs(messages)); r = await ask(engine); } else throw e; }
         const u = r.data.usage || {}; tokens.calls++; tokens.input += Number(u.prompt_tokens) || 0; tokens.cached += Number(u.prompt_cache_hit_tokens) || 0; tokens.output += Number(u.completion_tokens) || 0;
         const stepPts = (await pointsFor({ input: u.prompt_tokens, cached: u.prompt_cache_hit_tokens, output: u.completion_tokens })) * mcfg.mult * ecfg.mult; ptsTotal += stepPts; await ref.update({ points: ptsTotal }).catch(() => {});
         const pay = await charge(uid, stepPts, { coins: !!run.payCoins });
@@ -987,7 +1013,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
       }
       await finish("done", (messages.slice().reverse().find((m) => m.role === "assistant" && m.content) || {}).content || "I stopped after many steps. Tell me to carry on if you want me to continue.");
     } catch (e) {
-      logger.error("cloud chat failed", runId, e.message);
+      logger.error("cloud chat failed", runId, e.message, e.response ? JSON.stringify(e.response.data || "").slice(0, 400) : "");
       await finish("error", e.response && e.response.status === 402 ? "The AI balance is empty." : "The assistant ran into a problem. Please try again.");
     }
   }
