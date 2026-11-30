@@ -68,6 +68,28 @@ export default function AdminUsage() {
 
   return (
     <div className="mx-auto max-w-3xl p-4 md:p-8 text-white">
+      {(() => {
+        const money = (n) => `$${Number(n || 0).toFixed(4)}`;
+        const byDay = {};
+        (homeDays || []).forEach((d) => { byDay[d.day] = { ...(byDay[d.day] || {}), day: d.day, chat: d.orCost || 0, chatCalls: d.orCalls || 0 }; });
+        (homeVision || []).forEach((d) => { byDay[d.day] = { ...(byDay[d.day] || {}), day: d.day, pics: d.cost || 0, picCalls: d.by_openrouter || 0 }; });
+        const rows = Object.values(byDay).filter((r) => r.chat || r.pics).sort((a, b) => String(b.day).localeCompare(String(a.day))).slice(0, 14);
+        if (!rows.length) return null;
+        return (
+          <section className="mb-8 rounded-2xl border border-white/10 bg-slate-900/60 p-4">
+            <h2 className="text-lg font-bold">OpenRouter spend (real cost)</h2>
+            <p className="mt-1 text-xs text-slate-400">The exact cost OpenRouter reports for each call, added up per day. Compare it with your OpenRouter activity page: if OpenRouter shows more, something else is using the same key.</p>
+            <ul className="mt-3 space-y-1.5">
+              {rows.map((r) => (
+                <li key={r.day} className="flex flex-wrap items-baseline justify-between gap-x-3 rounded-xl bg-slate-800/60 px-3 py-2 text-sm">
+                  <span className="font-semibold">{shortDay(r.day)}</span>
+                  <span className="text-xs text-slate-300">Chat {money(r.chat)} ({fmt(r.chatCalls)} calls) · Pictures {money(r.pics)} ({fmt(r.picCalls)}) · <b className="text-white">Total {money((r.chat || 0) + (r.pics || 0))}</b></span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })()}
       {homeVision.length > 0 && (
         <section className="mb-8 rounded-2xl border border-white/10 bg-slate-900/60 p-4">
           <h2 className="text-lg font-bold">Image reading</h2>
