@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import { homeCall } from '../../lib/homeClient';
 import { Collapse, Sheet, Spinner, Tap, motion, spring } from './motion';
 
-const describe = (s, t) => (t ? (t.kind === 'file' ? `When a file ${t.pattern ? `(${t.pattern}) ` : ''}appears in ${t.folder}` : t.kind === 'online' ? 'When the computer comes online' : 'When its link is called') : !s ? 'Only when you run it' : s.kind === 'interval' ? `Every ${s.everyMinutes} minutes` : s.kind === 'weekdays' ? `Weekdays at ${s.time}` : `Every day at ${s.time}`);
+const describe = (s, t) => (t ? (t.kind === 'file' ? `When a file ${t.pattern ? `(${t.pattern}) ` : ''}appears in ${t.folder}` : t.kind === 'online' ? 'When the computer comes online' : 'When its link is called') : !s ? 'Only when you run it' : s.kind === 'interval' ? (s.everySeconds ? `Every ${s.everySeconds} seconds` : `Every ${s.everyMinutes} minutes`) : s.kind === 'weekdays' ? `Weekdays at ${s.time}` : `Every day at ${s.time}`);
 const ago = (t) => { if (!t) return 'never'; const s = Math.max(1, Math.round((Date.now() - t) / 1000)); if (s < 60) return 'just now'; if (s < 3600) return `${Math.round(s / 60)} min ago`; if (s < 86400) return `${Math.round(s / 3600)} h ago`; return `${Math.round(s / 86400)} d ago`; };
 const tz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } };
 
@@ -16,7 +16,7 @@ function Editor({ draft, devices, onCancel, onSaved }) {
     setBusy(true);
     try {
       const trig = ['file', 'online', 'hook'].includes(f.when) ? { kind: f.when, folder: f.folder || '', pattern: f.pattern || '' } : null;
-      const schedule = trig || f.when === 'none' ? null : f.when === 'interval' ? { kind: 'interval', everyMinutes: Number(f.every) } : { kind: f.when, time: f.time, tz: tz() };
+      const schedule = trig || f.when === 'none' ? null : f.when === 'interval' ? (String(f.every).startsWith('s') ? { kind: 'interval', everySeconds: Number(String(f.every).slice(1)) } : { kind: 'interval', everyMinutes: Number(f.every) }) : { kind: f.when, time: f.time, tz: tz() };
       const out = await homeCall('routine_save', { id: f.id, name: f.name, prompt: f.prompt, deviceId: f.deviceId, schedule, allowActions: f.allowActions, watch: f.watch, enabled: f.enabled, trigger: trig, newLink: !!f.newLink });
       toast.success('Saved'); if (out.hookUrl) { setLink(out.hookUrl); return; } onSaved();
     } catch (e) { toast.error(e.message); } finally { setBusy(false); }
@@ -39,7 +39,7 @@ function Editor({ draft, devices, onCancel, onSaved }) {
           <option value="none">Only when I run it</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option><option value="interval">Every few minutes</option><option value="file">When a file appears</option><option value="online">When my computer comes online</option><option value="hook">When a link is called</option>
         </select>
         {['file', 'online', 'hook'].includes(f.when) ? <div className={`${inp} flex items-center text-xs text-slate-400`}>{f.when === 'file' ? 'Watches a folder' : f.when === 'online' ? 'Runs once it is back' : 'Gives you a private link'}</div> : f.when === 'interval'
-          ? <select value={f.every} onChange={(e) => setF({ ...f, every: e.target.value })} className={inp}>{[15, 30, 60, 120, 360, 720, 1440].map((n) => <option key={n} value={n}>{n >= 60 ? `${n / 60} h` : `${n} min`}</option>)}</select>
+          ? <select value={f.every} onChange={(e) => setF({ ...f, every: e.target.value })} className={inp}>{['s10', 's30', 15, 30, 60, 120, 360, 720, 1440].map((n) => <option key={n} value={n}>{String(n).startsWith('s') ? `${String(n).slice(1)} sec` : n >= 60 ? `${n / 60} h` : `${n} min`}</option>)}</select>
           : <input type="time" value={f.time} disabled={f.when === 'none'} onChange={(e) => setF({ ...f, time: e.target.value })} className={`${inp} disabled:opacity-40`} />}
       </div>
       {f.when === 'file' && <div className="grid grid-cols-2 gap-2"><input value={f.folder || ''} onChange={(e) => setF({ ...f, folder: e.target.value })} placeholder="Folder, e.g. ~Downloads" className={inp} /><input value={f.pattern || ''} onChange={(e) => setF({ ...f, pattern: e.target.value })} placeholder="Only names like *.pdf (optional)" className={inp} /><p className="col-span-2 text-xs text-slate-500">The folder must be one the computer is allowed to use (see the folder icon under Your computers). Pick the computer below.</p></div>}
@@ -55,7 +55,7 @@ function Editor({ draft, devices, onCancel, onSaved }) {
         <input type="checkbox" checked={f.watch} onChange={(e) => setF({ ...f, watch: e.target.checked })} className="mt-1 accent-violet-500" />
         <span><b>Watch mode: only tell me when something changes</b><span className="block text-xs text-slate-400">It checks on schedule and stays quiet (no notification) unless there is something new since the last check. Good for "tell me when this page changes".</span></span>
       </label>
-      <p className="text-xs text-slate-500">Scheduled runs happen on our server every few minutes, so the time can be a few minutes late. Your computer must be on, with the agent running, for anything that uses it. You get a notification when a run finishes (turn it on in Settings).</p>
+      <p className="text-xs text-slate-500">Scheduled runs happen on our server and are checked every 10 seconds, so short intervals (10 or 30 seconds) work for things like replying to messages. Short intervals use your usage allowance faster. Your computer must be on, with the agent running, for anything that uses it. You get a notification when a run finishes (turn it on in Settings).</p>
       <div className="flex gap-2">
         <Tap onClick={save} disabled={busy || !f.name.trim() || !f.prompt.trim()} className="flex-1 rounded-xl bg-violet-600 py-2.5 font-semibold hover:bg-violet-500 disabled:opacity-40">{busy ? 'Saving...' : 'Save routine'}</Tap>
         <Tap onClick={onCancel} className="rounded-xl bg-slate-800 px-4 py-2.5 hover:bg-slate-700">Cancel</Tap>
@@ -80,7 +80,7 @@ export default function RoutinesPanel({ devices, draft, onClose, onRunHere }) {
   };
   const toggle = async (r) => { try { await homeCall('routine_save', { id: r.id, name: r.name, prompt: r.prompt, deviceId: r.deviceId, schedule: r.schedule, trigger: r.trigger, allowActions: r.allowActions, watch: r.watch, enabled: !r.enabled }); load(); } catch (e) { toast.error(e.message); } };
   const del = async (r) => { if (!window.confirm(`Delete "${r.name}"?`)) return; try { await homeCall('routine_delete', { id: r.id }); load(); } catch (e) { toast.error(e.message); } };
-  const startEdit = (r) => setEdit({ id: r.id, name: r.name, prompt: r.prompt, deviceId: r.deviceId, allowActions: r.allowActions, watch: r.watch, enabled: r.enabled, when: r.trigger ? r.trigger.kind : r.schedule ? r.schedule.kind : 'none', folder: r.trigger && r.trigger.folder, pattern: r.trigger && r.trigger.pattern, time: (r.schedule && r.schedule.time) || '08:00', every: (r.schedule && r.schedule.everyMinutes) || 60 });
+  const startEdit = (r) => setEdit({ id: r.id, name: r.name, prompt: r.prompt, deviceId: r.deviceId, allowActions: r.allowActions, watch: r.watch, enabled: r.enabled, when: r.trigger ? r.trigger.kind : r.schedule ? r.schedule.kind : 'none', folder: r.trigger && r.trigger.folder, pattern: r.trigger && r.trigger.pattern, time: (r.schedule && r.schedule.time) || '08:00', every: (r.schedule && r.schedule.everySeconds) ? `s${r.schedule.everySeconds}` : (r.schedule && r.schedule.everyMinutes) || 60 });
 
   return (
     <Sheet onClose={onClose} className="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-white/10 bg-[#121217] p-5 text-white shadow-2xl sm:rounded-3xl">

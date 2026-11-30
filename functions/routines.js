@@ -17,10 +17,18 @@ function zonedToUtc(y, m, d, h, mi, tz) {
 }
 const validTz = (tz) => { try { new Intl.DateTimeFormat("en-US", { timeZone: tz }); return true; } catch { return false; } };
 
-// schedule: { kind: "interval", everyMinutes } | { kind: "daily" | "weekdays", time: "HH:MM", tz }
+// schedule: { kind: "interval", everyMinutes } or { kind: "interval", everySeconds (10 to 3600) } | { kind: "daily" | "weekdays", time: "HH:MM", tz }
+// builds a clean interval schedule from what the AI or the page sent (seconds win when given; the shortest is 10 seconds)
+function intervalSchedule(minutes, seconds) {
+  if (Number(seconds) > 0) return { kind: "interval", everySeconds: Math.max(10, Math.min(3600, Math.round(Number(seconds)))) };
+  return { kind: "interval", everyMinutes: Math.max(15, Math.min(1440, Number(minutes) || 60)) };
+}
 function computeNextRun(schedule, now = Date.now()) {
   if (!schedule || !schedule.kind) return 0;
-  if (schedule.kind === "interval") return now + Math.max(15, Math.min(1440, Number(schedule.everyMinutes) || 60)) * 60000;
+  if (schedule.kind === "interval") {
+    if (Number(schedule.everySeconds) > 0) return now + Math.max(10, Math.min(3600, Number(schedule.everySeconds))) * 1000;
+    return now + Math.max(15, Math.min(1440, Number(schedule.everyMinutes) || 60)) * 60000;
+  }
   const m = /^(\d{1,2}):(\d{2})$/.exec(schedule.time || "");
   if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return 0;
   const tz = validTz(schedule.tz) ? schedule.tz : "UTC";
@@ -68,4 +76,4 @@ function allowedFree(name, args = {}, o = {}) {
   if (o.changes && ["write_file", "run_shell", "read_file", "list_dir"].includes(name)) return true;
   return false;
 }
-module.exports = { allowedFree, computeNextRun, zonedToUtc, tzOffsetMs, validTz, allowedUnattended };
+module.exports = { allowedFree, intervalSchedule, computeNextRun, zonedToUtc, tzOffsetMs, validTz, allowedUnattended };

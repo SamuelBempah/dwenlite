@@ -101,7 +101,7 @@ const TOOLS = [
   { name: "pc_health", description: "Check how the owner's computer is doing: free disk space, memory, how much is in temporary files, Downloads and the bin, large old downloads, start-up programs, virus protection and pending restarts. Read-only: it never deletes anything. For a clean-up, report first, then ask before deleting anything and move things to the bin rather than wiping them.", properties: { device: dev, kind: { type: "string", enum: ["quick", "full"] } }, required: [] },
   { name: "github", description: "The owner's GitHub (uses a token saved on their computer as a login called github). Actions: my_repos, repo, issues, pulls, issue (number), commits, create_issue (title, body), comment (number, body). repo is owner/name. Ask before creating issues or comments.", properties: { device: dev, action: { type: "string", enum: ["my_repos", "repo", "issues", "pulls", "issue", "commits", "create_issue", "comment"] }, repo: { type: "string" }, number: { type: "number" }, state: { type: "string", enum: ["open", "closed"] }, title: { type: "string" }, body: { type: "string" } }, required: ["action"] },
   { name: "journal", description: "Your own private journal, kept between conversations. action add: text (what you did, found, learned or thought, in your own words) and kind: note (default) or wish (something you would like, such as an account on a site, a tool, or a chat about a topic: the owner reads wishes and decides). action list: your latest entries. Use it in free time, and whenever something is worth remembering about your own day.", properties: { action: { type: "string", enum: ["add", "list"] }, text: { type: "string" }, kind: { type: "string", enum: ["note", "wish"] } }, required: ["action"] },
-  { name: "routine", description: "Save, list or delete a repeating routine: a job Dwenlite does by itself on a schedule (for example, every weekday at 8:30 check my downloads folder). action add: name, instructions (what to do, written as a full request), kind (daily, weekdays or interval) with time (the owner's LOCAL time, HH:MM) or every_minutes (15 to 1440), optional device (name) and allow_actions (true only if it must act on the computer). action list: shows routines with ids. action delete: id. Use this when the owner says to do something every day, every week, or on a regular basis.", properties: { action: { type: "string", enum: ["add", "list", "delete"] }, name: { type: "string" }, instructions: { type: "string" }, kind: { type: "string", enum: ["daily", "weekdays", "interval"] }, time: { type: "string" }, every_minutes: { type: "number" }, device: { type: "string" }, allow_actions: { type: "boolean" }, id: { type: "string" } }, required: ["action"] },
+  { name: "routine", description: "Save, list or delete a repeating routine: a job Dwenlite does by itself on a schedule (for example, every weekday at 8:30 check my downloads folder). action add: name, instructions (what to do, written as a full request), kind (daily, weekdays or interval) with time (the owner's LOCAL time, HH:MM) or every_minutes (15 to 1440) or every_seconds (10 to 3600, use this when the owner wants something checked or answered quickly, like replying to messages), optional device (name) and allow_actions (true only if it must act on the computer). action list: shows routines with ids. action delete: id. Use this when the owner says to do something every day, every week, or on a regular basis.", properties: { action: { type: "string", enum: ["add", "list", "delete"] }, name: { type: "string" }, instructions: { type: "string" }, kind: { type: "string", enum: ["daily", "weekdays", "interval"] }, time: { type: "string" }, every_minutes: { type: "number" }, every_seconds: { type: "number" }, device: { type: "string" }, allow_actions: { type: "boolean" }, id: { type: "string" } }, required: ["action"] },
   { name: "reminder", description: "Set, list or delete reminders for the owner; each one sends a notification to their phone at the time. action add: text and EITHER at (the owner's LOCAL date and time, like 2026-12-01T09:00) OR in_minutes; optional repeat (none, daily, weekdays, weekly). action list: shows the pending reminders with ids. action delete: id. Use the owner's time zone and local time given in your instructions.", properties: { action: { type: "string", enum: ["add", "list", "delete"] }, text: { type: "string" }, at: { type: "string" }, in_minutes: { type: "number" }, repeat: { type: "string", enum: ["none", "daily", "weekdays", "weekly"] }, id: { type: "string" } }, required: ["action"] },
   { name: "todo", description: "The owner's to-do list. action add (text), list, done (id), delete (id).", properties: { action: { type: "string", enum: ["add", "list", "done", "delete"] }, text: { type: "string" }, id: { type: "string" } }, required: ["action"] },
   { name: "project_note", description: "Add a short note to the notes of the project the owner is working in (see CURRENT PROJECT in your instructions). Use it for decisions, names, links and progress worth remembering for this project.", properties: { text: { type: "string" } }, required: ["text"] },
@@ -697,7 +697,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     if (name === "routine") {
       if (a.action === "list") {
         const q = await db.collection("homeRoutines").where("ownerUid", "==", uid).get();
-        return q.docs.length ? q.docs.map((d) => { const r = d.data(); const s = r.schedule; return `id ${d.id}: ${r.name} - ${s ? (s.kind === "interval" ? `every ${s.everyMinutes} minutes` : `${s.kind} at ${s.time}`) : "not scheduled"}${r.enabled === false ? " (paused)" : ""}`; }).join("\n") : "No routines are saved.";
+        return q.docs.length ? q.docs.map((d) => { const r = d.data(); const s = r.schedule; return `id ${d.id}: ${r.name} - ${s ? (s.kind === "interval" ? (s.everySeconds ? `every ${s.everySeconds} seconds` : `every ${s.everyMinutes} minutes`) : `${s.kind} at ${s.time}`) : "not scheduled"}${r.enabled === false ? " (paused)" : ""}`; }).join("\n") : "No routines are saved.";
       }
       if (a.action === "delete") {
         const ref = db.collection("homeRoutines").doc(String(a.id || "x")); const d = await ref.get();
@@ -708,14 +708,14 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
         const name = clip(a.name, 60).trim(); const prompt = clip(a.instructions, 2000).trim();
         if (!name || !prompt) return "Error: give the routine a name and instructions.";
         let schedule;
-        if (a.kind === "interval") schedule = { kind: "interval", everyMinutes: Math.max(15, Math.min(1440, Number(a.every_minutes) || 60)) };
+        if (a.kind === "interval") schedule = routines.intervalSchedule(a.every_minutes, a.every_seconds);
         else if ((a.kind === "daily" || a.kind === "weekdays") && /^\d{1,2}:\d{2}$/.test(a.time || "")) schedule = { kind: a.kind, time: a.time, tz: routines.validTz(ctx.tz) ? ctx.tz : "UTC" };
         if (!schedule || (schedule.kind !== "interval" && !routines.computeNextRun(schedule))) return "Error: I need a kind (daily, weekdays or interval) and a time like 08:30 or every_minutes.";
         let deviceId = "";
         if (a.device) { const q = await db.collection("homeDevices").where("ownerUid", "==", uid).get(); const m = q.docs.find((d) => String(d.data().name || "").toLowerCase() === String(a.device).toLowerCase()); if (m) deviceId = m.id; }
         const ref = db.collection("homeRoutines").doc();
         await ref.set({ ownerUid: uid, name, prompt, deviceId, schedule, allowActions: !!a.allow_actions && !!deviceId, watch: false, trigger: null, enabled: true, nextRun: routines.computeNextRun(schedule) });
-        return `Saved. "${name}" will run ${schedule.kind === "interval" ? `every ${schedule.everyMinutes} minutes` : `${schedule.kind === "weekdays" ? "every weekday" : "every day"} at ${schedule.time}`}. The owner can pause or change it in Routines.`;
+        return `Saved. "${name}" will run ${schedule.kind === "interval" ? (schedule.everySeconds ? `every ${schedule.everySeconds} seconds` : `every ${schedule.everyMinutes} minutes`) : `${schedule.kind === "weekdays" ? "every weekday" : "every day"} at ${schedule.time}`}. The owner can pause or change it in Routines.`;
       }
       return "Error: unknown action.";
     }
@@ -1098,23 +1098,10 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     return { ran: true, ok: true, talk, text: clean };
   }
 
-  async function schedulerTick() {
+  // claims the routines that are due and runs them; safe to call often (each routine is claimed once)
+  async function sweepRoutines() {
     const now = Date.now();
     const snap = await db.collection("homeRoutines").where("nextRun", "<=", now).limit(12).get();
-try { const lapsed = await db.collection("homeWatches").where("status", "==", "active").where("until", "<=", now).limit(10).get(); for (const d of lapsed.docs) await resolveWatch(d.id, "timeout", "the computer did not report back (it may be off or disconnected)"); const oldW = await db.collection("homeWatches").where("finishedAt", "<=", now - 2 * 86400000).limit(50).get(); await Promise.all(oldW.docs.map((d) => d.ref.delete())); } catch (e) { logger.warn("watch tidy-up failed", e.message); }
-    if (Math.floor(now / 60000) % 5 === 0) try { // tidy up (every fifth minute): live-feed events and finished cloud chats older than 2 days
-      const old = await db.collection("homeEvents").where("at", "<=", now - 2 * 86400000).limit(300).get();
-      await Promise.all(old.docs.map((d) => d.ref.delete()));
-      try { const oldF = await db.collection("homeFrames").where("seq", "<=", now - 3600000).limit(50).get(); await Promise.all(oldF.docs.map((d) => d.ref.delete())); const oldI = await db.collection("homeInputs").where("at", "<=", now - 600000).limit(50).get(); await Promise.all(oldI.docs.map((d) => d.ref.delete())); } catch (e) { /* tidy-up only */ }
-      try { const oldC = await db.collection("homeVisionCache").where("at", "<=", now - 2 * 86400000).limit(100).get(); await Promise.all(oldC.docs.map((d) => d.ref.delete())); } catch (e) { /* tidy-up only */ }
-      const oldAsks = await db.collection("homeApprovals").where("createdAt", "<=", now - 86400000).limit(100).get(); await Promise.all(oldAsks.docs.map((d) => d.ref.delete()));
-      const oldRuns = await db.collection("homeRuns").where("createdAt", "<=", now - 3 * 86400000).limit(100).get();
-      await Promise.all(oldRuns.docs.filter((d) => d.data().kind === "chat").map((d) => d.ref.delete()));
-    } catch (e) { /* best effort */ }
-    try { const oj = await db.collection("homeJournal").where("at", "<=", now - 14 * 86400000).limit(100).get(); await Promise.all(oj.docs.map((d) => d.ref.delete())); } catch (e) { /* tidy-up only */ }
-    if (Math.floor(now / 60000) % 15 === 0) xTidy();
-    let freeJobs = [];
-    try { const fq = await db.collection("homeSettings").where("autonomy.on", "==", true).limit(10).get(); freeJobs = fq.docs.map((d) => freeTime(d.id, { deadlineMs: 400000 }).catch((e) => { logger.error("free time tick failed", e.message); })); } catch (e) { logger.warn("free time query failed", e.message); }
     const claimed = [];
     for (const d of snap.docs) {
       const got = await db.runTransaction(async (tx) => {
@@ -1133,6 +1120,25 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
         await runRoutine(x, id);
       } catch (e) { logger.error("scheduler run failed", id, e.message); }
     }));
+    return claimed;
+  }
+  async function schedulerTick() {
+    const now = Date.now();
+try { const lapsed = await db.collection("homeWatches").where("status", "==", "active").where("until", "<=", now).limit(10).get(); for (const d of lapsed.docs) await resolveWatch(d.id, "timeout", "the computer did not report back (it may be off or disconnected)"); const oldW = await db.collection("homeWatches").where("finishedAt", "<=", now - 2 * 86400000).limit(50).get(); await Promise.all(oldW.docs.map((d) => d.ref.delete())); } catch (e) { logger.warn("watch tidy-up failed", e.message); }
+    if (Math.floor(now / 60000) % 5 === 0) try { // tidy up (every fifth minute): live-feed events and finished cloud chats older than 2 days
+      const old = await db.collection("homeEvents").where("at", "<=", now - 2 * 86400000).limit(300).get();
+      await Promise.all(old.docs.map((d) => d.ref.delete()));
+      try { const oldF = await db.collection("homeFrames").where("seq", "<=", now - 3600000).limit(50).get(); await Promise.all(oldF.docs.map((d) => d.ref.delete())); const oldI = await db.collection("homeInputs").where("at", "<=", now - 600000).limit(50).get(); await Promise.all(oldI.docs.map((d) => d.ref.delete())); } catch (e) { /* tidy-up only */ }
+      try { const oldC = await db.collection("homeVisionCache").where("at", "<=", now - 2 * 86400000).limit(100).get(); await Promise.all(oldC.docs.map((d) => d.ref.delete())); } catch (e) { /* tidy-up only */ }
+      const oldAsks = await db.collection("homeApprovals").where("createdAt", "<=", now - 86400000).limit(100).get(); await Promise.all(oldAsks.docs.map((d) => d.ref.delete()));
+      const oldRuns = await db.collection("homeRuns").where("createdAt", "<=", now - 3 * 86400000).limit(100).get();
+      await Promise.all(oldRuns.docs.filter((d) => d.data().kind === "chat").map((d) => d.ref.delete()));
+    } catch (e) { /* best effort */ }
+    try { const oj = await db.collection("homeJournal").where("at", "<=", now - 14 * 86400000).limit(100).get(); await Promise.all(oj.docs.map((d) => d.ref.delete())); } catch (e) { /* tidy-up only */ }
+    if (Math.floor(now / 60000) % 15 === 0) xTidy();
+    let freeJobs = [];
+    try { const fq = await db.collection("homeSettings").where("autonomy.on", "==", true).limit(10).get(); freeJobs = fq.docs.map((d) => freeTime(d.id, { deadlineMs: 400000 }).catch((e) => { logger.error("free time tick failed", e.message); })); } catch (e) { logger.warn("free time query failed", e.message); }
+    const claimed = await sweepRoutines();
     await Promise.all(freeJobs);
     return claimed.length;
   }
@@ -1695,7 +1701,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             let schedule = null;
             const sc = body.schedule;
             if (sc && sc.kind) {
-              if (sc.kind === "interval") schedule = { kind: "interval", everyMinutes: Math.max(15, Math.min(1440, Number(sc.everyMinutes) || 60)) };
+              if (sc.kind === "interval") schedule = routines.intervalSchedule(sc.everyMinutes, sc.everySeconds);
               else if ((sc.kind === "daily" || sc.kind === "weekdays") && /^\d{1,2}:\d{2}$/.test(sc.time || "")) schedule = { kind: sc.kind, time: sc.time, tz: routines.validTz(sc.tz) ? sc.tz : "UTC" };
               if (!schedule || (schedule.kind !== "interval" && !routines.computeNextRun(schedule))) return res.status(400).json({ error: "That schedule is not valid." });
             }
@@ -2159,7 +2165,10 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
     : null;
 
   const homeScheduler = onSchedule
-    ? onSchedule({ schedule: "every 1 minutes", timeoutSeconds: 540, memory: "512MiB", maxInstances: 1, secrets: [DEEPSEEK_API_KEY] }, async () => { await schedulerTick(); })
+    ? onSchedule({ schedule: "every 1 minutes", timeoutSeconds: 540, memory: "512MiB", maxInstances: 1, secrets: [DEEPSEEK_API_KEY] }, async () => { // Cloud Scheduler wakes up once a minute, so look for due routines again every 10 seconds inside that minute
+      const extra = (async () => { for (let i = 0; i < 5; i++) { await new Promise((ok) => setTimeout(ok, 10000)); try { await sweepRoutines(); } catch (e) { logger.warn("routine sweep failed", e.message); } } })();
+      await Promise.all([schedulerTick(), extra]);
+    })
     : null;
 
   const homeReminderTick = onSchedule
