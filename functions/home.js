@@ -273,8 +273,8 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
   // ---- vision: one image model, Qwen on OpenRouter (paid per use, about a third of a cent per picture), turns pictures into text that DeepSeek can use ----
   const OPENROUTER_API_KEY = defineString("OPENROUTER_API_KEY", { default: "none" });
   const OPENROUTER_VISION_MODEL = defineString("OPENROUTER_VISION_MODEL", { default: "qwen/qwen3-vl-32b-instruct" });
-  // the main chat brain: DeepSeek V4.1 Flash through OpenRouter (cheap and strong); if it fails, DeepSeek's own API answers instead. Off by default (CHAT_MODEL=none): chat uses DeepSeek directly. Set CHAT_MODEL to an OpenRouter model id to switch it on.
-  const CHAT_MODEL = defineString("CHAT_MODEL", { default: "none" });
+  // the main chat brain: DeepSeek V4.1 Flash through OpenRouter (cheap and strong); if it fails, DeepSeek's own API answers instead. Set CHAT_MODEL=none to turn it off.
+  const CHAT_MODEL = defineString("CHAT_MODEL", { default: "deepseek/deepseek-v4.1-flash-1017" });
   let orDownUntil = 0; // after a failure OpenRouter is skipped for a few minutes so chats do not wait on it
   const VISION_DAILY_MAX = defineString("VISION_DAILY_MAX", { default: "3000" }); // a safety cap on how many pictures are read per day, across everyone
 
