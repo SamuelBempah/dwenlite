@@ -235,14 +235,15 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
 
   // ---- which brain does the work, and how hard it tries: both change how fast the usage bar goes down ----
   const MODELS = {
-    quick: { name: "Cogni Quick", engine: "deepseek-chat", under: "Dwenlite's fast model", blurb: "Fast answers for simple jobs", mult: 0.6, maxTokens: 2000 },
-    standard: { name: "Cogni Standard", engine: "deepseek-chat", under: "Dwenlite's everyday model", blurb: "A good balance for most things", mult: 1, maxTokens: 4000 },
-    deep: { name: "Cogni Deep", engine: "deepseek-reasoner", under: "Dwenlite's reasoning model", blurb: "Thinks before it acts. Best for hard, many-step jobs", mult: 3, maxTokens: 8000 },
+    // every model runs on the same affordable engine; they differ in how much it is asked to think, how long it may write, and what it costs
+    quick: { name: "Cogni Quick", engine: "deepseek-chat", under: "Dwenlite's fast model", blurb: "Fast answers for simple jobs", mult: 0.5, maxTokens: 1500, hint: "MODE: QUICK. Answer directly and briefly. Take the shortest path; do not explore alternatives." },
+    standard: { name: "Cogni Standard", engine: "deepseek-chat", under: "Dwenlite's everyday model", blurb: "A good balance for most things", mult: 1, maxTokens: 3000, hint: "" },
+    deep: { name: "Cogni Deep", engine: "deepseek-chat", under: "Dwenlite's thinking model", blurb: "Plans and double-checks. Best for hard, many-step jobs", mult: 1.4, maxTokens: 5000, hint: "MODE: DEEP. For anything non-trivial, first think through the problem and a plan, then act, and check each result against the goal before moving on. Prefer the approach that is most likely to be right the first time." },
   };
   const EFFORTS = {
     low: { name: "Low", blurb: "Quickest. Fewest steps and checks", mult: 0.7, hint: "EFFORT: LOW. Be quick. Use the fewest steps and tool calls that get the job done, skip optional checks, and keep answers short." },
     medium: { name: "Medium", blurb: "Normal care", mult: 1, hint: "" },
-    high: { name: "High", blurb: "Checks its work and tries alternatives", mult: 1.8, hint: "EFFORT: HIGH. Work carefully. Plan first, double-check every important result, verify that actions really worked, and try another approach if something looks off before you answer." },
+    high: { name: "High", blurb: "Checks its work and tries alternatives", mult: 1.5, hint: "EFFORT: HIGH. Work carefully. Plan first, double-check every important result, verify that actions really worked, and try another approach if something looks off before you answer." },
   };
   const pickModel = (id) => MODELS[id] ? id : "standard"; const pickEffort = (id) => EFFORTS[id] ? id : "medium";
 
@@ -917,7 +918,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
           try { await enqueueTask({ runId, googleToken: ctx.googleToken || "" }); return; } catch (e) { await finish("error", "The task took too long and could not be continued."); return; }
         }
         trimOld(messages); messages = repairMsgs(messages);
-        const ask = (eng) => axios.post("https://api.deepseek.com/chat/completions", { model: eng, messages, tools, tool_choice: "auto", max_tokens: Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 6000 : 0), ...(eng === "deepseek-reasoner" ? {} : { temperature: 0.3, frequency_penalty: 0.3 }) }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: eng === "deepseek-reasoner" ? 280000 : 150000 });
+        const ask = (eng) => axios.post("https://api.deepseek.com/chat/completions", { model: eng, messages, tools, tool_choice: "auto", max_tokens: Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 4000 : 0), ...(eng === "deepseek-reasoner" ? {} : { temperature: 0.3, frequency_penalty: 0.3 }) }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: eng === "deepseek-reasoner" ? 280000 : 150000 });
         let r;
         try { r = await ask(engine); }
         catch (e) { if (engine !== "deepseek-chat" && e.response && e.response.status >= 400 && e.response.status < 500 && e.response.status !== 402 && e.response.status !== 429) { engine = "deepseek-chat"; mcfg = { ...mcfg, name: `${mcfg.name} (standard mode)` }; logger.warn("deep model refused the request, using the standard one", e.response.status); r = await ask(engine); } else if (e.response && [400, 413, 422].includes(e.response.status)) { logger.warn("AI refused the conversation, shortening it and retrying", runId, e.response.status, JSON.stringify(e.response.data || "").slice(0, 300)); messages = repairMsgs(shrinkMsgs(messages)); r = await ask(engine); } else throw e; }
@@ -1756,7 +1757,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             const maxMinutes = Math.min(240, Math.max(0, Math.floor(Number(body.maxMinutes) || 0)));
             const { system, skillIds } = await buildSystemPrompt(uid, { tz, projectId, query: messages[messages.length - 1].content });
             const modelId = pickModel(body.model); const effortId = pickEffort(body.effort);
-            const msgs = [{ role: "system", content: system + (EFFORTS[effortId].hint ? `\n\n${EFFORTS[effortId].hint}` : "") }, ...messages];
+            const msgs = [{ role: "system", content: system + (MODELS[modelId] && MODELS[modelId].hint ? `\n\n${MODELS[modelId].hint}` : "") + (EFFORTS[effortId].hint ? `\n\n${EFFORTS[effortId].hint}` : "") }, ...messages];
             const ref = db.collection("homeRuns").doc();
             await ref.set({ ownerUid: uid, kind: "chat", name: clip(messages[messages.length - 1].content, 60), chatId: clip(body.chatId, 40), model: modelId, effort: effortId, payCoins, status: "queued", text: "", createdAt: Date.now(), finishedAt: 0, eventCount: 0, step: 0, maxSteps: Math.min(500, Math.max(3, Number(body.maxSteps) || 300)), baseLen: msgs.length, msgs: JSON.stringify(compact(msgs)), stop: false, steer: [], note: "", lastPoll: Date.now(), tz, projectId, maxMinutes, skillIds });
             try { await enqueueTask({ runId: ref.id, googleToken: clip(body.googleToken, 2500) }); }
