@@ -297,7 +297,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     for (const model of [...new Set([lastGood[name], ...models].filter(Boolean))]) {
       try {
         const r = await axios.post(url, {
-          model, temperature: 0.2, max_tokens: maxTokens || 1500,
+          model, temperature: 0.2, max_tokens: maxTokens || 1500, ...(name === "openrouter" ? { usage: { include: true } } : {}),
           messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: `data:${mime};base64,${b64}` } }] }],
         }, { headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(headers || {}) }, timeout: timeout || 45000 });
         const text = String((r.data.choices && r.data.choices[0] && r.data.choices[0].message && r.data.choices[0].message.content) || "").trim();
@@ -332,7 +332,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
       try { const c = await db.collection("homeVisionCache").doc(cacheKey).get(); if (c.exists && Date.now() - (c.data().at || 0) < 86400000) text = String(c.data().text || ""); } catch (e) { /* the cache is a bonus */ }
     }
     const fails = [];
-    const usage = { calls: 0, input: 0, output: 0, by: "" };
+    const usage = { calls: 0, input: 0, output: 0, cost: 0, by: "" };
     if (!text) {
       const day = new Date().toISOString().slice(0, 10);
       const order = ["openrouter"].filter((x) => VISION_CALLS[x] && keys[x]);
@@ -346,7 +346,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
       const maxTokens = mode === "screen" ? 650 : mode === "ocr" || mode === "translate" ? 1400 : 1000;
       for (const name of sorted) {
         try {
-          text = await VISION_CALLS[name]({ prompt, mime, b64, maxTokens, onUsage: (n, u) => { usage.calls++; usage.input += Number(u && u.prompt_tokens) || 0; usage.output += Number(u && u.completion_tokens) || 0; } });
+          text = await VISION_CALLS[name]({ prompt, mime, b64, maxTokens, onUsage: (n, u) => { usage.calls++; usage.input += Number(u && u.prompt_tokens) || 0; usage.output += Number(u && u.completion_tokens) || 0; usage.cost += Number(u && u.cost) || 0; } });
           if (text) { delete cooldown[name]; usage.by = name; if (meta) meta.by = name; logger.info(`picture read by ${name}`); break; }
         } catch (e) {
           const st = e.status;
@@ -365,7 +365,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
       db.collection("homeVisionCache").doc(cacheKey).set({ text: clip(text, 8000), at: Date.now() }).catch(() => {});
       if (usage.calls || usage.by) { // counts, for the daily cap and for the cost view (never the picture or the answer)
         const ref = db.collection("homeUsage").doc(`vision_${day}`);
-        db.runTransaction(async (tx) => { const d = await tx.get(ref); const x = d.exists ? d.data() : {}; tx.set(ref, { ...x, day, kind: "vision", calls: (x.calls || 0) + usage.calls, input: (x.input || 0) + usage.input, output: (x.output || 0) + usage.output, ...(usage.by ? { [`by_${usage.by}`]: (x[`by_${usage.by}`] || 0) + 1 } : {}) }); }).catch(() => {});
+        db.runTransaction(async (tx) => { const d = await tx.get(ref); const x = d.exists ? d.data() : {}; tx.set(ref, { ...x, day, kind: "vision", calls: (x.calls || 0) + usage.calls, input: (x.input || 0) + usage.input, output: (x.output || 0) + usage.output, cost: Math.round(((x.cost || 0) + usage.cost) * 1e6) / 1e6, ...(usage.by ? { [`by_${usage.by}`]: (x[`by_${usage.by}`] || 0) + 1 } : {}) }); }).catch(() => {});
       }
     }
     if (mode === "screen" && width && height) {
@@ -878,7 +878,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
   async function recordUsage(tokens) {
     if (!tokens || !tokens.calls) return;
     const day = new Date().toISOString().slice(0, 10); const ref = db.collection("homeUsage").doc(`ai_${day}`);
-    try { await db.runTransaction(async (tx) => { const d = await tx.get(ref); const x = d.exists ? d.data() : {}; tx.set(ref, { day, kind: "ai", calls: (x.calls || 0) + tokens.calls, input: (x.input || 0) + tokens.input, cached: (x.cached || 0) + tokens.cached, output: (x.output || 0) + tokens.output, runs: (x.runs || 0) + 1 }); }); } catch (e) { /* statistics only */ }
+    try { await db.runTransaction(async (tx) => { const d = await tx.get(ref); const x = d.exists ? d.data() : {}; tx.set(ref, { day, kind: "ai", calls: (x.calls || 0) + tokens.calls, input: (x.input || 0) + tokens.input, cached: (x.cached || 0) + tokens.cached, output: (x.output || 0) + tokens.output, runs: (x.runs || 0) + 1, orCalls: (x.orCalls || 0) + (tokens.orCalls || 0), orCost: Math.round(((x.orCost || 0) + (tokens.orCost || 0)) * 1e6) / 1e6 }); }); } catch (e) { /* statistics only */ }
   }
   async function runChat(runId, ctx = {}) {
     const ref = db.collection("homeRuns").doc(runId);
@@ -887,7 +887,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     const run = snap.data(); const uid = run.ownerUid; const started = Date.now();
     let mcfg = MODELS[run.model] || MODELS.standard; const ecfg = EFFORTS[run.effort] || EFFORTS.medium; let ptsTotal = Number(run.points) || 0; let engine = mcfg.engine;
     await ref.update({ status: "running", startedAt: run.startedAt || started });
-    const avAsked = new Set(); let planOpen = false; let sincePlan = 0; const tokens = { calls: 0, input: 0, cached: 0, output: 0 };
+    const avAsked = new Set(); let planOpen = false; let sincePlan = 0; const tokens = { calls: 0, input: 0, cached: 0, output: 0, orCalls: 0, orCost: 0 };
     let trail = []; try { trail = JSON.parse(run.trail || "[]"); } catch (e) { trail = []; }
     let messages = JSON.parse(run.msgs); let n = run.eventCount || 0; let step = run.step || 0;
     if (run.pendingToolId) { // coming back from a wait
@@ -938,7 +938,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
         let r;
         try { r = await ask(engine); }
         catch (e) { if (engine !== "deepseek-chat" && e.response && e.response.status >= 400 && e.response.status < 500 && e.response.status !== 402 && e.response.status !== 429) { engine = "deepseek-chat"; mcfg = { ...mcfg, name: `${mcfg.name} (standard mode)` }; logger.warn("deep model refused the request, using the standard one", e.response.status); r = await ask(engine); } else if (e.response && [400, 413, 422].includes(e.response.status)) { logger.warn("AI refused the conversation, shortening it and retrying", runId, e.response.status, JSON.stringify(e.response.data || "").slice(0, 300)); messages = repairMsgs(shrinkMsgs(messages)); r = await ask(engine); } else throw e; }
-        const u = r.data.usage || {}; if (u.prompt_cache_hit_tokens == null && u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens != null) u.prompt_cache_hit_tokens = u.prompt_tokens_details.cached_tokens; tokens.calls++; tokens.input += Number(u.prompt_tokens) || 0; tokens.cached += Number(u.prompt_cache_hit_tokens) || 0; tokens.output += Number(u.completion_tokens) || 0;
+        const u = r.data.usage || {}; if (u.prompt_cache_hit_tokens == null && u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens != null) u.prompt_cache_hit_tokens = u.prompt_tokens_details.cached_tokens; tokens.calls++; if (r.config && /openrouter\.ai/.test(String(r.config.url || ""))) { tokens.orCalls++; tokens.orCost += Number(u.cost) || 0; } tokens.input += Number(u.prompt_tokens) || 0; tokens.cached += Number(u.prompt_cache_hit_tokens) || 0; tokens.output += Number(u.completion_tokens) || 0;
         const stepPts = (await pointsFor({ input: u.prompt_tokens, cached: u.prompt_cache_hit_tokens, output: u.completion_tokens })) * mcfg.mult * ecfg.mult; ptsTotal += stepPts; await ref.update({ points: ptsTotal }).catch(() => {});
         const pay = await charge(uid, stepPts, { coins: !!run.payCoins });
         if (!pay.ok) { await finish("done", "I have used up your allowance for now, so I am stopping here. It refills in a few hours, or you can keep going with G coins."); return; }
