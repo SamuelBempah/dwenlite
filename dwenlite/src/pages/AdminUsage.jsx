@@ -27,7 +27,8 @@ export default function AdminUsage() {
   const [busy, setBusy] = useState(false);
   const [homeDays, setHomeDays] = useState(null);
   const [homeVision, setHomeVision] = useState([]);
-  useEffect(() => { homeCall('home_usage').then((r) => { setHomeDays(r.days); setHomeVision(r.vision || []); }).catch(() => setHomeDays(null)); }, []);
+  const [homeSpend, setHomeSpend] = useState([]);
+  useEffect(() => { homeCall('home_usage').then((r) => { setHomeDays(r.days); setHomeVision(r.vision || []); setHomeSpend(r.spend || []); }).catch(() => setHomeDays(null)); }, []);
 
   const loadAdmins = async () => { try { const j = await adminCall('admin_list'); setAdmins(j.admins); setYou(j.you || ''); } catch (e) { setAdmins(null); } };
   const changeAdmin = async (task, addr) => {
@@ -78,6 +79,7 @@ export default function AdminUsage() {
         return (
           <section className="mb-8 rounded-2xl border border-white/10 bg-slate-900/60 p-4">
             <h2 className="text-lg font-bold">OpenRouter spend (real cost)</h2>
+            {homeSpend.length > 0 && <p className="mt-1 text-sm text-slate-200">All together (Cogni, Dwenlite study tools, pictures): {homeSpend.slice(0, 7).map((d) => `${shortDay(d.day)} ${money(d.cost)}`).join(' · ')}</p>}
             <p className="mt-1 text-xs text-slate-400">The exact cost OpenRouter reports for each call, added up per day. Compare it with your OpenRouter activity page: if OpenRouter shows more, something else is using the same key.</p>
             <ul className="mt-3 space-y-1.5">
               {rows.map((r) => (

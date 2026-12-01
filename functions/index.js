@@ -254,19 +254,32 @@ const addUsage = (total, u) => {
 // One place that talks to the AI. OpenRouter (DeepSeek V4.1 Flash) is tried first; if it fails, DeepSeek's own API answers instead.
 // Settings come from functions/.env: OPENROUTER_API_KEY, and CHAT_MODEL (an OpenRouter model id, or "none" to use DeepSeek only).
 let orDownUntil = 0;
+// A daily spend limit across everything that uses OpenRouter (set AI_DAILY_BUDGET_USD in functions/.env; 0 = no limit). Past it, the cheaper DeepSeek API answers instead.
+const spendDay = () => new Date().toISOString().slice(0, 10);
+let spendCache = { at: 0, cost: 0 };
+async function overBudget() {
+  const cap = Number(process.env.AI_DAILY_BUDGET_USD === undefined ? 20 : process.env.AI_DAILY_BUDGET_USD);
+  if (!(cap > 0)) return false;
+  if (Date.now() - spendCache.at > 60000) { try { const d = await db.collection("homeUsage").doc(`or_${spendDay()}`).get(); spendCache = { at: Date.now(), cost: d.exists ? Number(d.data().cost) || 0 : 0 }; } catch (e) { spendCache.at = Date.now(); } }
+  return spendCache.cost >= cap;
+}
+function noteSpend(c) {
+  c = Number(c) || 0; if (!(c > 0)) return; spendCache.cost += c;
+  db.collection("homeUsage").doc(`or_${spendDay()}`).set({ day: spendDay(), kind: "orspend", cost: admin.firestore.FieldValue.increment(c), calls: admin.firestore.FieldValue.increment(1) }, { merge: true }).catch(() => {});
+}
 const envReal = (v) => { const t = String(v == null ? "" : v).trim(); return t && t.toLowerCase() !== "none" ? t : ""; };
-function llmPost(body, { stream = false, timeout = 200000 } = {}) {
+async function llmPost(body, { stream = false, timeout = 200000 } = {}) {
   const key = envReal(process.env.OPENROUTER_API_KEY);
   const model = process.env.CHAT_MODEL === undefined ? "deepseek/deepseek-v4.1-flash-1017" : envReal(process.env.CHAT_MODEL);
   const viaDeepSeek = () => axios.post("https://api.deepseek.com/chat/completions", body, {
     headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" },
     ...(stream ? { responseType: "stream" } : {}), timeout,
   });
-  if (!key || !model || Date.now() < orDownUntil) return viaDeepSeek();
-  return axios.post("https://openrouter.ai/api/v1/chat/completions", { ...body, model, usage: { include: true } }, {
+  if (!key || !model || Date.now() < orDownUntil || (await overBudget())) return viaDeepSeek();
+  return axios.post("https://openrouter.ai/api/v1/chat/completions", { ...body, model, usage: { include: true }, provider: { sort: "price", allow_fallbacks: true } }, {
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "HTTP-Referer": "https://www.dwenlite.space", "X-Title": "Dwenlite" },
     ...(stream ? { responseType: "stream" } : {}), timeout,
-  }).catch((e) => {
+  }).then((r) => { if (!stream && r.data && r.data.usage) noteSpend(r.data.usage.cost); return r; }).catch((e) => {
     const st = e.response && e.response.status; if (st !== 400) orDownUntil = Date.now() + 5 * 60000;
     logger.warn("OpenRouter failed, using DeepSeek directly", st, e.message);
     return viaDeepSeek();
@@ -453,6 +466,7 @@ async function streamDeepSeek(messages, maxTokens, temperature, onDelta) {
     r.data.on("end", resolve);
     r.data.on("error", reject);
   });
+  if (usage && usage.cost) noteSpend(usage.cost);
   return { usage, finish };
 }
 

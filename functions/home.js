@@ -275,8 +275,21 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
   const OPENROUTER_VISION_MODEL = defineString("OPENROUTER_VISION_MODEL", { default: "qwen/qwen3-vl-32b-instruct" });
   // the main chat brain: DeepSeek V4.1 Flash through OpenRouter (cheap and strong); if it fails, DeepSeek's own API answers instead. Set CHAT_MODEL=none to turn it off.
   const CHAT_MODEL = defineString("CHAT_MODEL", { default: "deepseek/deepseek-v4.1-flash-1017" });
+  // a daily spend limit across everything on OpenRouter (AI_DAILY_BUDGET_USD in functions/.env, default 20, 0 = no limit): past it, DeepSeek's cheaper API answers instead
+  const spendDay = () => new Date().toISOString().slice(0, 10);
+  let spendCache = { at: 0, cost: 0 };
+  async function overBudget() {
+    const cap = Number(process.env.AI_DAILY_BUDGET_USD === undefined ? 20 : process.env.AI_DAILY_BUDGET_USD);
+    if (!(cap > 0)) return false;
+    if (Date.now() - spendCache.at > 60000) { try { const d = await db.collection("homeUsage").doc(`or_${spendDay()}`).get(); spendCache = { at: Date.now(), cost: d.exists ? Number(d.data().cost) || 0 : 0 }; } catch (e) { spendCache.at = Date.now(); } }
+    return spendCache.cost >= cap;
+  }
+  function noteSpend(c) {
+    c = Number(c) || 0; if (!(c > 0)) return; spendCache.cost += c;
+    db.collection("homeUsage").doc(`or_${spendDay()}`).set({ day: spendDay(), kind: "orspend", cost: admin.firestore.FieldValue.increment(c), calls: admin.firestore.FieldValue.increment(1) }, { merge: true }).catch(() => {});
+  }
   let orDownUntil = 0; // after a failure OpenRouter is skipped for a few minutes so chats do not wait on it
-  const VISION_DAILY_MAX = defineString("VISION_DAILY_MAX", { default: "3000" }); // a safety cap on how many pictures are read per day, across everyone
+  const VISION_DAILY_MAX = defineString("VISION_DAILY_MAX", { default: "1000" }); // a safety cap on how many pictures are read per day, across everyone
 
   const real = (v) => { const t = String(v == null ? "" : v).trim(); return t && t.toLowerCase() !== "none" ? t : ""; }; // "none" means not set (it stops the deploy from asking)
   const visionKeys = () => ({ openrouter: real(OPENROUTER_API_KEY.value()) });
@@ -297,7 +310,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     for (const model of [...new Set([lastGood[name], ...models].filter(Boolean))]) {
       try {
         const r = await axios.post(url, {
-          model, temperature: 0.2, max_tokens: maxTokens || 1500, ...(name === "openrouter" ? { usage: { include: true } } : {}),
+          model, temperature: 0.2, max_tokens: maxTokens || 1500, ...(name === "openrouter" ? { usage: { include: true }, provider: { sort: "price", allow_fallbacks: true } } : {}),
           messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: `data:${mime};base64,${b64}` } }] }],
         }, { headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(headers || {}) }, timeout: timeout || 45000 });
         const text = String((r.data.choices && r.data.choices[0] && r.data.choices[0].message && r.data.choices[0].message.content) || "").trim();
@@ -338,7 +351,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
       const order = ["openrouter"].filter((x) => VISION_CALLS[x] && keys[x]);
       // a safety cap on the paid model: past it, only the free backups are used
       let paidOk = true;
-      try { const u = await db.collection("homeUsage").doc(`vision_${day}`).get(); if (u.exists && (u.data().calls || 0) >= (Number(VISION_DAILY_MAX.value()) || 3000)) paidOk = false; } catch (e) { /* ignore */ }
+      try { const u = await db.collection("homeUsage").doc(`vision_${day}`).get(); if (u.exists && (u.data().calls || 0) >= (Number(VISION_DAILY_MAX.value()) || 1000)) paidOk = false; } catch (e) { /* ignore */ }
       const now = Date.now();
       // providers that are cooling down go last, so something is still tried if everything is cooling down
       const usable = paidOk ? order : [];
@@ -346,7 +359,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
       const maxTokens = mode === "screen" ? 650 : mode === "ocr" || mode === "translate" ? 1400 : 1000;
       for (const name of sorted) {
         try {
-          text = await VISION_CALLS[name]({ prompt, mime, b64, maxTokens, onUsage: (n, u) => { usage.calls++; usage.input += Number(u && u.prompt_tokens) || 0; usage.output += Number(u && u.completion_tokens) || 0; usage.cost += Number(u && u.cost) || 0; } });
+          text = await VISION_CALLS[name]({ prompt, mime, b64, maxTokens, onUsage: (n, u) => { usage.calls++; usage.input += Number(u && u.prompt_tokens) || 0; usage.output += Number(u && u.completion_tokens) || 0; usage.cost += Number(u && u.cost) || 0; noteSpend(u && u.cost); } });
           if (text) { delete cooldown[name]; usage.by = name; if (meta) meta.by = name; logger.info(`picture read by ${name}`); break; }
         } catch (e) {
           const st = e.status;
@@ -922,12 +935,12 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
         }
         trimOld(messages); messages = repairMsgs(messages);
         const askDeepseek = (eng) => axios.post("https://api.deepseek.com/chat/completions", { model: eng, messages, tools, tool_choice: "auto", max_tokens: Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 4000 : 0), ...(eng === "deepseek-reasoner" ? {} : { temperature: 0.3, frequency_penalty: 0.3 }) }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: eng === "deepseek-reasoner" ? 280000 : 150000 });
-        const orModel = real(CHAT_MODEL.value()); const orOn = !!(orModel && real(OPENROUTER_API_KEY.value()) && Date.now() > orDownUntil);
+        const orModel = real(CHAT_MODEL.value()); const orOn = !!(orModel && real(OPENROUTER_API_KEY.value()) && Date.now() > orDownUntil && !(await overBudget()));
         const ask = async (eng) => {
           if (orOn && eng === "deepseek-chat") {
             try {
               const mx = Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 4000 : 0);
-              return await axios.post("https://openrouter.ai/api/v1/chat/completions", { model: orModel, messages, tools, tool_choice: "auto", max_tokens: mx, temperature: 0.3, frequency_penalty: 0.3, usage: { include: true } }, { headers: { Authorization: `Bearer ${real(OPENROUTER_API_KEY.value())}`, "Content-Type": "application/json", "HTTP-Referer": "https://cogni.dwenlite.space", "X-Title": "Dwenlite Cogni" }, timeout: 120000 });
+              return await axios.post("https://openrouter.ai/api/v1/chat/completions", { model: orModel, messages, tools, tool_choice: "auto", max_tokens: mx, temperature: 0.3, frequency_penalty: 0.3, usage: { include: true }, provider: { sort: "price", allow_fallbacks: true } }, { headers: { Authorization: `Bearer ${real(OPENROUTER_API_KEY.value())}`, "Content-Type": "application/json", "HTTP-Referer": "https://cogni.dwenlite.space", "X-Title": "Dwenlite Cogni" }, timeout: 120000 });
             } catch (e) {
               const st = e.response && e.response.status; orDownUntil = Date.now() + (st === 400 ? 0 : 5 * 60000);
               logger.warn("OpenRouter chat failed, using DeepSeek directly", st, JSON.stringify((e.response && e.response.data) || e.message).slice(0, 300));
@@ -938,7 +951,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
         let r;
         try { r = await ask(engine); }
         catch (e) { if (engine !== "deepseek-chat" && e.response && e.response.status >= 400 && e.response.status < 500 && e.response.status !== 402 && e.response.status !== 429) { engine = "deepseek-chat"; mcfg = { ...mcfg, name: `${mcfg.name} (standard mode)` }; logger.warn("deep model refused the request, using the standard one", e.response.status); r = await ask(engine); } else if (e.response && [400, 413, 422].includes(e.response.status)) { logger.warn("AI refused the conversation, shortening it and retrying", runId, e.response.status, JSON.stringify(e.response.data || "").slice(0, 300)); messages = repairMsgs(shrinkMsgs(messages)); r = await ask(engine); } else throw e; }
-        const u = r.data.usage || {}; if (u.prompt_cache_hit_tokens == null && u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens != null) u.prompt_cache_hit_tokens = u.prompt_tokens_details.cached_tokens; tokens.calls++; if (r.config && /openrouter\.ai/.test(String(r.config.url || ""))) { tokens.orCalls++; tokens.orCost += Number(u.cost) || 0; } tokens.input += Number(u.prompt_tokens) || 0; tokens.cached += Number(u.prompt_cache_hit_tokens) || 0; tokens.output += Number(u.completion_tokens) || 0;
+        const u = r.data.usage || {}; if (u.prompt_cache_hit_tokens == null && u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens != null) u.prompt_cache_hit_tokens = u.prompt_tokens_details.cached_tokens; tokens.calls++; if (r.config && /openrouter\.ai/.test(String(r.config.url || ""))) { tokens.orCalls++; tokens.orCost += Number(u.cost) || 0; noteSpend(u.cost); } tokens.input += Number(u.prompt_tokens) || 0; tokens.cached += Number(u.prompt_cache_hit_tokens) || 0; tokens.output += Number(u.completion_tokens) || 0;
         const stepPts = (await pointsFor({ input: u.prompt_tokens, cached: u.prompt_cache_hit_tokens, output: u.completion_tokens })) * mcfg.mult * ecfg.mult; ptsTotal += stepPts; await ref.update({ points: ptsTotal }).catch(() => {});
         const pay = await charge(uid, stepPts, { coins: !!run.payCoins });
         if (!pay.ok) { await finish("done", "I have used up your allowance for now, so I am stopping here. It refills in a few hours, or you can keep going with G coins."); return; }
@@ -2019,9 +2032,9 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
           if (action === "home_usage") {
             if (!(await uidIsAdmin(uid))) return res.status(403).json({ error: "Only admins can see usage." });
             const q = await db.collection("homeUsage").where("kind", "==", "ai").get();
-            const vq = await db.collection("homeUsage").where("kind", "==", "vision").get();
+            const vq = await db.collection("homeUsage").where("kind", "==", "vision").get(); const sq = await db.collection("homeUsage").where("kind", "==", "orspend").get();
             const byDay = (r) => r.docs.map((d) => d.data()).sort((a, b) => String(b.day).localeCompare(String(a.day))).slice(0, 14);
-            return res.status(200).json({ days: byDay(q), vision: byDay(vq) });
+            return res.status(200).json({ days: byDay(q), vision: byDay(vq), spend: byDay(sq) });
           }
           // ---- admins can look up a person and change their G coins (every change is written to a log) ----
           if (/^admin_coin_/.test(action)) {
