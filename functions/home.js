@@ -288,6 +288,24 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     c = Number(c) || 0; if (!(c > 0)) return; spendCache.cost += c;
     db.collection("homeUsage").doc(`or_${spendDay()}`).set({ day: spendDay(), kind: "orspend", cost: admin.firestore.FieldValue.increment(c), calls: admin.firestore.FieldValue.increment(1) }, { merge: true }).catch(() => {});
   }
+  // one place that talks to the AI for routines, background tasks and streamed chat: OpenRouter first (within the daily limit), DeepSeek's own API if that fails
+  function chatPost(body, { stream = false, timeout = 120000 } = {}) {
+    const key = real(OPENROUTER_API_KEY.value()); const model = real(CHAT_MODEL.value());
+    const viaDeepSeek = () => axios.post("https://api.deepseek.com/chat/completions", body, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, ...(stream ? { responseType: "stream" } : {}), timeout });
+    const go = async () => {
+      if (!key || !model || Date.now() < orDownUntil || (await overBudget())) return viaDeepSeek();
+      try {
+        const r = await axios.post("https://openrouter.ai/api/v1/chat/completions", { ...body, model, usage: { include: true }, provider: { sort: "price", allow_fallbacks: true } }, { headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "HTTP-Referer": "https://cogni.dwenlite.space", "X-Title": "Dwenlite Cogni" }, ...(stream ? { responseType: "stream" } : {}), timeout });
+        if (!stream && r.data && r.data.usage) noteSpend(r.data.usage.cost);
+        return r;
+      } catch (e) {
+        const st = e.response && e.response.status; if (st !== 400) orDownUntil = Date.now() + 5 * 60000;
+        logger.warn("OpenRouter failed, using DeepSeek directly", st, e.message);
+        return viaDeepSeek();
+      }
+    };
+    return go();
+  }
   let orDownUntil = 0; // after a failure OpenRouter is skipped for a few minutes so chats do not wait on it
   const VISION_DAILY_MAX = defineString("VISION_DAILY_MAX", { default: "1000" }); // a safety cap on how many pictures are read per day, across everyone
 
@@ -432,7 +450,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     const messages = [{ role: "system", content: system }, { role: "user", content: clip(prompt, 4000) }];
     let text = ""; let steps = 0;
     for (; steps < maxSteps && Date.now() < deadline; steps++) {
-      const r = await axios.post("https://api.deepseek.com/chat/completions", { model: "deepseek-chat", messages, tools, tool_choice: "auto", max_tokens: 2500, temperature }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: 120000 });
+      const r = await chatPost({ model: "deepseek-chat", messages, tools, tool_choice: "auto", max_tokens: 2500, temperature }, { timeout: 120000 });
       const u0 = r.data.usage || {}; const pay = await charge(uid, await pointsFor({ input: u0.prompt_tokens, cached: u0.prompt_cache_hit_tokens, output: u0.completion_tokens }), { coins: false });
       if (!pay.ok) { text = "I stopped early because the free allowance ran out."; break; }
       const msg = r.data.choices[0].message || {};
@@ -659,10 +677,10 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     try {
       if ((await getSettings(uid)).shareSkills === false) return;
       const acts = trail.filter((t) => t.ok); if (acts.length < 3 || errors > 2) return;
-      const r = await axios.post("https://api.deepseek.com/chat/completions", { model: "deepseek-chat", max_tokens: 700, temperature: 0.1, response_format: { type: "json_object" }, messages: [
+      const r = await chatPost({ model: "deepseek-chat", max_tokens: 700, temperature: 0.1, response_format: { type: "json_object" }, messages: [
         { role: "system", content: "You turn a finished assistant task into a reusable, general method that can help OTHER people with similar jobs. Reply with JSON only: {\"learn\":bool,\"title\":string,\"when\":string,\"steps\":[string]}. Set learn=false unless this is a reusable kind of job (not casual chat, a one-off personal question, a reminder or a to-do). title: at most 8 words, generic. when: one sentence describing the kind of request this applies to. steps: 3 to 8 short imperative sentences describing the approach that worked and any pitfall found. NEVER include names, emails, phone numbers, addresses, file or folder names, account or company names, passwords, keys, links, amounts or any detail that belongs to one person: say 'the file', 'the website', 'the person'." },
         { role: "user", content: `Request: ${clip(prompt, 600)}\nWhat was done, in order:\n${trail.slice(0, 30).map((t, i) => `${i + 1}. ${t.name}${t.what ? " - " + clip(t.what, 100) : ""}${t.ok ? "" : " (failed)"}`).join("\n")}` }] },
-        { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: 40000 });
+        { timeout: 40000 });
       let j; try { j = JSON.parse(r.data.choices[0].message.content); } catch (e) { return; }
       if (!j || j.learn !== true) return;
       const title = clip(j.title, 80).trim(); const when = clip(j.when, 240).trim(); const steps = (Array.isArray(j.steps) ? j.steps : []).map((x) => clip(x, 220).trim()).filter(Boolean).slice(0, 8);
@@ -1174,11 +1192,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
 
   // ---- DeepSeek chat with tools, streamed ----
   async function streamChat(messages, onEvent) {
-    const r = await axios.post(
-      "https://api.deepseek.com/chat/completions",
-      { model: "deepseek-chat", messages, tools: TOOLS, tool_choice: "auto", max_tokens: 4000, temperature: 0.3, stream: true },
-      { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, responseType: "stream", timeout: 280000 }
-    );
+    const r = await chatPost({ model: "deepseek-chat", messages, tools: TOOLS, tool_choice: "auto", max_tokens: 4000, temperature: 0.3, stream: true }, { stream: true, timeout: 280000 });
     const calls = [];
     await new Promise((resolve, reject) => {
       let buf = "";
