@@ -244,7 +244,34 @@ async function checkAndCountUsage(uid, weight = 1, { voice = false } = {}) {
 
 const CONTINUE_PROMPT = "Your last message was cut off by the length limit. Continue EXACTLY where you stopped, even mid-sentence or mid-table. Do not repeat anything, do not apologise, and do not add an introduction.";
 const zeroUsage = () => ({ prompt_tokens: 0, completion_tokens: 0, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 0 });
-const addUsage = (total, u) => { for (const k in total) total[k] += (u && u[k]) || 0; };
+const addUsage = (total, u) => {
+  if (u && u.prompt_cache_hit_tokens == null && u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens != null) { // OpenRouter reports cache use under another name
+    const hit = Number(u.prompt_tokens_details.cached_tokens) || 0; u = { ...u, prompt_cache_hit_tokens: hit, prompt_cache_miss_tokens: Math.max(0, (Number(u.prompt_tokens) || 0) - hit) };
+  }
+  for (const k in total) total[k] += (u && u[k]) || 0;
+};
+
+// One place that talks to the AI. OpenRouter (DeepSeek V4.1 Flash) is tried first; if it fails, DeepSeek's own API answers instead.
+// Settings come from functions/.env: OPENROUTER_API_KEY, and CHAT_MODEL (an OpenRouter model id, or "none" to use DeepSeek only).
+let orDownUntil = 0;
+const envReal = (v) => { const t = String(v == null ? "" : v).trim(); return t && t.toLowerCase() !== "none" ? t : ""; };
+function llmPost(body, { stream = false, timeout = 200000 } = {}) {
+  const key = envReal(process.env.OPENROUTER_API_KEY);
+  const model = process.env.CHAT_MODEL === undefined ? "deepseek/deepseek-v4.1-flash-1017" : envReal(process.env.CHAT_MODEL);
+  const viaDeepSeek = () => axios.post("https://api.deepseek.com/chat/completions", body, {
+    headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" },
+    ...(stream ? { responseType: "stream" } : {}), timeout,
+  });
+  if (!key || !model || Date.now() < orDownUntil) return viaDeepSeek();
+  return axios.post("https://openrouter.ai/api/v1/chat/completions", { ...body, model, usage: { include: true } }, {
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "HTTP-Referer": "https://www.dwenlite.space", "X-Title": "Dwenlite" },
+    ...(stream ? { responseType: "stream" } : {}), timeout,
+  }).catch((e) => {
+    const st = e.response && e.response.status; if (st !== 400) orDownUntil = Date.now() + 5 * 60000;
+    logger.warn("OpenRouter failed, using DeepSeek directly", st, e.message);
+    return viaDeepSeek();
+  });
+}
 
 // One answer, however long: if the model stops because of the length limit, ask it to carry on (up to 3 times).
 async function callDeepSeekMessages(messages, maxTokens, temperature) {
@@ -254,17 +281,7 @@ async function callDeepSeekMessages(messages, maxTokens, temperature) {
   const usage = zeroUsage();
   let msgs = messages;
   for (let i = 0; i <= extra; i++) {
-    const r = await axios.post(
-      "https://api.deepseek.com/chat/completions",
-      { model: "deepseek-chat", messages: msgs, max_tokens: maxTokens, temperature },
-      {
-        headers: {
-          Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`,
-          "Content-Type": "application/json",
-        },
-        timeout: 200000,
-      }
-    );
+    const r = await llmPost({ model: "deepseek-chat", messages: msgs, max_tokens: maxTokens, temperature });
     data = r.data;
     const choice = data.choices && data.choices[0];
     full += (choice && choice.message && choice.message.content) || "";
@@ -410,18 +427,7 @@ function addVoiceChars(uid, n) {
 
 // Streams a DeepSeek completion, calling onDelta(text) for every piece as it arrives.
 async function streamDeepSeek(messages, maxTokens, temperature, onDelta) {
-  const r = await axios.post(
-    "https://api.deepseek.com/chat/completions",
-    { model: "deepseek-chat", messages, max_tokens: maxTokens, temperature, stream: true, stream_options: { include_usage: true } },
-    {
-      headers: {
-        Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`,
-        "Content-Type": "application/json",
-      },
-      responseType: "stream",
-      timeout: 200000,
-    }
-  );
+  const r = await llmPost({ model: "deepseek-chat", messages, max_tokens: maxTokens, temperature, stream: true, stream_options: { include_usage: true } }, { stream: true });
   let usage = null;
   let finish = null;
   await new Promise((resolve, reject) => {
