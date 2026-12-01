@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { readPdf, readImageBatch, needText } from '../lib/readDocs';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { db, auth, storage } from '../firebase';
 import { doc, getDoc, updateDoc } from 'firebase/firestore';
@@ -296,13 +297,13 @@ function ViewFolder() {
         if (['pdf', 'docx', 'txt', 'pptx'].includes(fileExtension) || isImageExtension) {
           isText = true;
           if (isImageExtension) {
-            extractedText = await extractImageBatchText([file]);
+            extractedText = await readImageBatch([file], extractImageBatchText);
           } else {
             switch (fileExtension) {
-              case 'pdf': extractedText = await extractPdfText(file); break;
-              case 'docx': extractedText = await extractDocxText(file); break;
+              case 'pdf': extractedText = needText(await readPdf(file, () => {}), file.name); break;
+              case 'docx': extractedText = needText(await extractDocxText(file), file.name); break;
               case 'txt': extractedText = await extractTxtText(file); break;
-              case 'pptx': extractedText = await extractPptxText(file); break;
+              case 'pptx': extractedText = needText(await extractPptxText(file), file.name); break;
             }
           }
           const txtBlob = new Blob([extractedText], { type: 'text/plain' });

@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { readPdf, readImageBatch, needText } from '../lib/readDocs';
 import { useNavigate, Link } from 'react-router-dom';
 import { auth, storage, db } from '../firebase';
 import { ref, getDownloadURL } from 'firebase/storage';
@@ -346,11 +347,11 @@ function ExamsPreparation() {
             if (fileType === 'text/plain' || fileExtension === 'txt') {
               extractedText = await selectedFile.text();
             } else if (fileType === 'application/pdf' || fileExtension === 'pdf') {
-              extractedText = await extractPdfText(selectedFile);
+              extractedText = needText(await readPdf(selectedFile, (m) => addLog(m)), selectedFile.name);
             } else if (isPptx) {
-              extractedText = await extractPptxText(selectedFile);
+              extractedText = needText(await extractPptxText(selectedFile), selectedFile.name);
             } else if (isDocx) {
-              extractedText = await extractDocxText(selectedFile);
+              extractedText = needText(await extractDocxText(selectedFile), selectedFile.name);
             }
           }
 
@@ -383,7 +384,7 @@ function ExamsPreparation() {
           });
           
           const downloadedURLs = await Promise.all(imageStoragePromises);
-          const batchedText = await extractImageBatchText(imageFiles);
+          const batchedText = await readImageBatch(imageFiles, extractImageBatchText);
 
           validNotes.push({
             url: downloadedURLs[0] || '',

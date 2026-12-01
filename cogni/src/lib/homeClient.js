@@ -85,15 +85,21 @@ export const IMAGE_MODES = [
 // With no image model configured, the text is read on this device instead (Tesseract, free).
 export async function imageToText(file, { mode = 'describe', instruction = '' } = {}) {
   const blob = await resizeImage(file);
-  try {
-    const { text } = await homeCall('see', { image: await blobToBase64(blob), mime: 'image/jpeg', mode, instruction, lang: 'English' });
-    return { text, via: 'image model' };
-  } catch (e) {
-    if (e.code !== 'no_vision') throw e;
+  const onDevice = async (why) => {
     const { default: Tesseract } = await import('tesseract.js');
     const r = await Tesseract.recognize(blob, 'eng');
     const text = (r.data.text || '').trim();
-    return { text: text ? `(Text read on this device. No image model is configured, so only text is available, not a description.)\n${text}` : '(No readable text was found, and no image model is configured to describe the picture.)', via: 'on-device text reading' };
+    return { text: text ? `(Text read on this device. ${why} so only text is available, not a description.)\n${text}` : `(No readable text was found, and ${why.toLowerCase()}.)`, via: 'on-device text reading' };
+  };
+  try {
+    const { text } = await homeCall('see', { image: await blobToBase64(blob), mime: 'image/jpeg', mode, instruction, lang: 'English' });
+    if (text && String(text).trim()) return { text, via: 'image model' };
+    return await onDevice('The image model returned nothing,');
+  } catch (e) {
+    // a missing image model, a dropped connection or a server hiccup: read the text on this device instead. Limits and sign-in problems are shown as they are.
+    if (e.code === 'no_vision') return onDevice('No image model is configured,');
+    if (!e.status || e.status >= 500) return onDevice('The image model could not be reached,');
+    throw e;
   }
 }
 

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { readPdf, readImageBatch, needText } from '../lib/readDocs';
 import { Filter } from 'bad-words';
 import { Brain, Volume2, User, ArrowLeft, Upload, X, Mic, Pause, Play, Edit2, Check, PhoneOff, Hand, Maximize, Minimize, Menu } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -1161,16 +1162,16 @@ const AITeacher = () => {
         else if (isVideo) extractedText = await transcribeMedia(downloadURL, 'Video');
         else if (isText) {
           if (fileExtension === 'txt' || fileType === 'text/plain') extractedText = await file.text();
-          else if (fileExtension === 'pdf' || fileType === 'application/pdf') extractedText = await extractPdfText(file);
-          else if (isPptx) extractedText = await extractPptxText(file);
-          else if (isDocx) extractedText = await extractDocxText(file);
+          else if (fileExtension === 'pdf' || fileType === 'application/pdf') extractedText = needText(await readPdf(file, (m) => setUploadStatus(m)), file.name);
+          else if (isPptx) extractedText = needText(await extractPptxText(file), file.name);
+          else if (isDocx) extractedText = needText(await extractDocxText(file), file.name);
         }
 
         combinedText += `\n\n--- Content from ${file.name} ---\n${extractedText}`;
       }
 
       if (imageFiles.length > 0) {
-        const extractedImagesText = await extractImageBatchText(imageFiles);
+        const extractedImagesText = await readImageBatch(imageFiles, extractImageBatchText);
         combinedText += `\n\n--- Content from Images ---\n${extractedImagesText}`;
       }
 
