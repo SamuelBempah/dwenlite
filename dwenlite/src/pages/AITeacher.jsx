@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-let ttsDownUntil = 0; // after the voice server fails, skip it for a couple of minutes and use this device's voice straight away
 import { readPdf, readImageBatch, needText } from '../lib/readDocs';
 import { Filter } from 'bad-words';
 import { Brain, Volume2, User, ArrowLeft, Upload, X, Mic, Pause, Play, Edit2, Check, PhoneOff, Hand, Maximize, Minimize, Menu } from 'lucide-react';
@@ -1379,52 +1378,23 @@ const AITeacher = () => {
   };
 
   const fetchAudioForSentence = async (sentence) => {
-    if (Date.now() < ttsDownUntil) throw new Error('voice server is down');
-    let lastErr;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), attempt === 0 ? 30000 : 15000); // the server may need ~15s to wake up
-      try {
-        const response = await fetch('https://dwenlite-backend.fly.dev/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: sentence, lang: voicePrefsRef.current.language }),
-          signal: ctrl.signal
-        });
-        if (!response.ok) throw new Error('TTS failed: ' + response.status);
-        const blob = await response.blob();
-        if (!blob.size) throw new Error('TTS returned empty audio');
-        return URL.createObjectURL(blob);
-      } catch (err) {
-        lastErr = err;
-        if (attempt < 2) await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-    ttsDownUntil = Date.now() + 2 * 60000;
-    throw lastErr;
-  };
-
-  // When the voice server cannot be reached, the teacher still talks, using this device's own voice.
-  const speakWithBrowser = (text, sessionId) => new Promise((resolve) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 30000); // the server may need ~15s to wake up
     try {
-      const synth = window.speechSynthesis;
-      if (!synth || !text) return resolve(false);
-      synth.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = (LANGUAGES.find((l) => l.id === voicePrefsRef.current.language) || LANGUAGES[0]).stt;
-      u.rate = Math.min(2, Math.max(0.6, Number(voicePrefsRef.current.speed) || 1));
-      let settled = false;
-      const finish = (ok) => { if (settled) return; settled = true; clearInterval(watch); resolve(ok); };
-      const watch = setInterval(() => { if (currentAudioSessionRef.current !== sessionId) { try { synth.cancel(); } catch { /* ignore */ } finish(true); } }, 250); // stopped or interrupted
-      u.onend = () => finish(true);
-      u.onerror = (e) => finish(e && (e.error === 'canceled' || e.error === 'interrupted'));
-      setCurrentCaption(text);
-      synth.speak(u);
-    } catch { resolve(false); }
-  });
-  const voiceFallbackNote = () => { if (!voiceFallbackNote.shown) { voiceFallbackNote.shown = true; toast("The teacher's voice server is slow, so I am using this device's voice for now."); } };
+      const response = await fetch('https://dwenlite-backend.fly.dev/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: sentence, lang: voicePrefsRef.current.language }),
+        signal: ctrl.signal
+      });
+      if (!response.ok) throw new Error('TTS failed: ' + response.status);
+      const blob = await response.blob();
+      if (!blob.size) throw new Error('TTS returned empty audio');
+      return URL.createObjectURL(blob);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   const playAudioUrl = (url, sessionId) => {
     return new Promise((resolve, reject) => {
@@ -1471,7 +1441,6 @@ const AITeacher = () => {
 
     while (nextAudioPromise) {
       if (currentAudioSessionRef.current !== sessionId) break;
-      const thisText = currentSentence; let advanced = false;
 
       try {
         const url = await nextAudioPromise;
@@ -1481,18 +1450,15 @@ const AITeacher = () => {
 
         let nextSentence = sentences.shift();
         nextAudioPromise = nextSentence ? fetchAudioForSentence(nextSentence) : null;
-        currentSentence = nextSentence; advanced = true;
+        currentSentence = nextSentence;
 
         await playAudioUrl(url, sessionId);
         URL.revokeObjectURL(url);
 
       } catch (err) {
         console.error("Audio queue error", err);
-        if (currentAudioSessionRef.current !== sessionId) break;
-        if (!advanced) { const ns = sentences.shift(); nextAudioPromise = ns ? fetchAudioForSentence(ns) : null; currentSentence = ns; }
-        const spoke = await speakWithBrowser(thisText, sessionId);
-        if (!spoke) { toast.error('Voice is unavailable right now. Please try again in a moment.'); break; }
-        voiceFallbackNote();
+        toast.error('Voice is unavailable right now. Please try again in a moment.');
+        break;
       }
     }
 
@@ -1628,10 +1594,8 @@ const AITeacher = () => {
           URL.revokeObjectURL(url);
         } catch (err) {
           console.error('Audio queue error', err);
-          if (currentAudioSessionRef.current !== sessionId) break;
-          const spoke = await speakWithBrowser(item.text, sessionId);
-          if (!spoke) { toast.error('Voice is unavailable right now. Please try again in a moment.'); break; }
-          voiceFallbackNote();
+          toast.error('Voice is unavailable right now. Please try again in a moment.');
+          break;
         }
       }
       if (started && currentAudioSessionRef.current === sessionId) {

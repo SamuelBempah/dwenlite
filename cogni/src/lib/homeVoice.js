@@ -48,32 +48,20 @@ export function sentences(text) {
 // Speaks sentence by sentence, fetching the next one while the current plays.
 export function speak(text, { onStart, onEnd } = {}) {
   const parts = sentences(text);
-  let stopped = false; let at = 0; let started = false; const audio = new Audio(); const urls = [];
+  let stopped = false; const audio = new Audio(); const urls = [];
   const fetchUrl = async (s) => { const r = await fetch(TTS_URL, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: s }), signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error('voice'); const b = await r.blob(); const u = URL.createObjectURL(b); urls.push(u); return u; };
   (async () => {
     try {
       let next = fetchUrl(parts[0]);
       for (let i = 0; i < parts.length && !stopped; i++) {
-        at = i;
         const u = await next;
         if (i + 1 < parts.length) next = fetchUrl(parts[i + 1]);
         if (stopped) break;
-        if (i === 0) { started = true; onStart && onStart(); }
+        if (i === 0) onStart && onStart();
         audio.src = u;
         await new Promise((resolve) => { audio.onended = resolve; audio.onerror = resolve; audio.play().catch(resolve); });
       }
-    } catch {
-      // the voice server may be asleep or down: say the rest with this device's own voice
-      try {
-        const synth = window.speechSynthesis;
-        if (synth && !stopped) {
-          if (!started) { started = true; onStart && onStart(); }
-          for (let i = at; i < parts.length && !stopped; i++) {
-            await new Promise((resolve) => { const u = new SpeechSynthesisUtterance(parts[i]); u.onend = resolve; u.onerror = resolve; const t = setInterval(() => { if (stopped) { try { synth.cancel(); } catch { /* ignore */ } clearInterval(t); resolve(); } }, 250); u.onend = () => { clearInterval(t); resolve(); }; synth.speak(u); });
-          }
-        }
-      } catch { /* stay silent, the text is on screen */ }
-    }
+    } catch { /* the voice server may be asleep: stay silent, the text is on screen */ }
     urls.forEach((u) => URL.revokeObjectURL(u));
     onEnd && onEnd(stopped);
   })();
