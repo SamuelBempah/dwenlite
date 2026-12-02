@@ -295,7 +295,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     const go = async () => {
       if (!key || !model || Date.now() < orDownUntil || (await overBudget())) return viaDeepSeek();
       try {
-        const r = await axios.post("https://openrouter.ai/api/v1/chat/completions", { ...body, model, usage: { include: true }, provider: { sort: "price", allow_fallbacks: true } }, { headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "HTTP-Referer": "https://cogni.dwenlite.space", "X-Title": "Dwenlite Cogni" }, ...(stream ? { responseType: "stream" } : {}), timeout });
+        const r = await axios.post("https://openrouter.ai/api/v1/chat/completions", { ...body, model, usage: { include: true }, reasoning: { enabled: false } }, { headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "HTTP-Referer": "https://cogni.dwenlite.space", "X-Title": "Dwenlite Cogni" }, ...(stream ? { responseType: "stream" } : {}), timeout });
         if (!stream && r.data && r.data.usage) noteSpend(r.data.usage.cost);
         return r;
       } catch (e) {
@@ -328,7 +328,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     for (const model of [...new Set([lastGood[name], ...models].filter(Boolean))]) {
       try {
         const r = await axios.post(url, {
-          model, temperature: 0.2, max_tokens: maxTokens || 1500, ...(name === "openrouter" ? { usage: { include: true }, provider: { sort: "price", allow_fallbacks: true } } : {}),
+          model, temperature: 0.2, max_tokens: maxTokens || 1500, ...(name === "openrouter" ? { usage: { include: true } } : {}),
           messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: `data:${mime};base64,${b64}` } }] }],
         }, { headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(headers || {}) }, timeout: timeout || 45000 });
         const text = String((r.data.choices && r.data.choices[0] && r.data.choices[0].message && r.data.choices[0].message.content) || "").trim();
@@ -958,7 +958,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
           if (orOn && eng === "deepseek-chat") {
             try {
               const mx = Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 4000 : 0);
-              return await axios.post("https://openrouter.ai/api/v1/chat/completions", { model: orModel, messages, tools, tool_choice: "auto", max_tokens: mx, temperature: 0.3, frequency_penalty: 0.3, usage: { include: true }, provider: { sort: "price", allow_fallbacks: true } }, { headers: { Authorization: `Bearer ${real(OPENROUTER_API_KEY.value())}`, "Content-Type": "application/json", "HTTP-Referer": "https://cogni.dwenlite.space", "X-Title": "Dwenlite Cogni" }, timeout: 120000 });
+              return await axios.post("https://openrouter.ai/api/v1/chat/completions", { model: orModel, messages, tools, tool_choice: "auto", max_tokens: mx, temperature: 0.3, frequency_penalty: 0.3, usage: { include: true }, reasoning: { enabled: false } }, { headers: { Authorization: `Bearer ${real(OPENROUTER_API_KEY.value())}`, "Content-Type": "application/json", "HTTP-Referer": "https://cogni.dwenlite.space", "X-Title": "Dwenlite Cogni" }, timeout: 120000 });
             } catch (e) {
               const st = e.response && e.response.status; orDownUntil = Date.now() + (st === 400 ? 0 : 5 * 60000);
               logger.warn("OpenRouter chat failed, using DeepSeek directly", st, JSON.stringify((e.response && e.response.data) || e.message).slice(0, 300));

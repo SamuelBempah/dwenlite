@@ -276,7 +276,7 @@ async function llmPost(body, { stream = false, timeout = 200000 } = {}) {
     ...(stream ? { responseType: "stream" } : {}), timeout,
   });
   if (!key || !model || Date.now() < orDownUntil || (await overBudget())) return viaDeepSeek();
-  return axios.post("https://openrouter.ai/api/v1/chat/completions", { ...body, model, usage: { include: true }, provider: { sort: "price", allow_fallbacks: true } }, {
+  return axios.post("https://openrouter.ai/api/v1/chat/completions", { ...body, model, usage: { include: true }, reasoning: { enabled: false } }, {
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "HTTP-Referer": "https://www.dwenlite.space", "X-Title": "Dwenlite" },
     ...(stream ? { responseType: "stream" } : {}), timeout,
   }).then((r) => { if (!stream && r.data && r.data.usage) noteSpend(r.data.usage.cost); return r; }).catch((e) => {
