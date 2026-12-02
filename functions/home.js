@@ -467,6 +467,21 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     if (!text) { const last = [...messages].reverse().find((m) => m.role === "assistant" && m.content); text = last ? last.content : `Stopped after ${steps} steps without a final answer.`; }
     return { text: clip(text, 4000), steps };
   }
+  // which computer or phone a tool call is for: the name the AI gave (forgiving about case, spaces and part of a name), then the one the task was started for, then the only one online, then the only computer online
+  function pickDevice(devs, hint, preferredId) {
+    const norm = (v) => String(v || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const h = String(hint || "").trim().toLowerCase(); const hn = norm(h);
+    if (h) {
+      const d = devs.find((x) => x.id === h || String(x.name).toLowerCase() === h) || devs.find((x) => norm(x.name) === hn) || devs.find((x) => hn && norm(x.name) && (norm(x.name).includes(hn) || hn.includes(norm(x.name))));
+      if (d) return { dev: d };
+    }
+    if (preferredId) { const d = devs.find((x) => x.id === preferredId); if (d) return { dev: d }; }
+    const on = devs.filter((x) => x.online);
+    if (on.length === 1) return { dev: on[0] };
+    const pcs = on.filter((x) => !/android/i.test(x.platform || ""));
+    if (pcs.length === 1) return { dev: pcs[0] };
+    return { dev: null, why: on.length ? `More than one device is online: ${on.map((x) => `${x.name}${x.platform ? ` (${x.platform})` : ""}`).join(", ")}. Call the tool again with "device" set to one of these names.` : (devs.length ? `No device is online right now (${devs.map((x) => x.name).join(", ")}).` : "No device is connected to this account.") };
+  }
   async function execUnattended({ uid, name, args, devs, deviceId, allowActions, deadline, googleToken, shouldStop, tz, projectId, onImage, free }) {
     if (free && SERVER_TOOLS.has(name) && name !== "journal") return "Not available in free time.";
     if (free && !free.force) { const la = Number((await getSettings(uid)).lastActive) || 0; if (Date.now() - la < 12000) return "The owner is back and using Dwenlite. Stop here, do not use the computer any more, and write your short note."; } // free time always gives way to the owner
@@ -486,10 +501,8 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
       await ref.set({ facts }); return "Saved to memory.";
     }
     if (!DEVICE_TOOLS.has(name)) return `Unknown tool ${name}.`;
-    const hint = String(args.device || "").toLowerCase();
-    let dev = devs.find((d) => d.id === hint || d.name.toLowerCase() === hint) || (deviceId && devs.find((d) => d.id === deviceId));
-    if (!dev) { const on = devs.filter((d) => d.online); dev = on.length === 1 ? on[0] : null; }
-    if (!dev) return "No single device could be chosen. The routine needs a device picked.";
+    const picked = pickDevice(devs, args.device, deviceId); const dev = picked.dev;
+    if (!dev) return picked.why;
     if (!dev.online) return `${dev.name} is offline, so this could not run.`;
     if (free && name === "browser") settingsRef(uid).set({ freeView: { deviceId: dev.id, name: dev.name, at: Date.now() } }, { merge: true }).catch(() => {}); // so the page can open the live browser view
     const type = name === "run_shell" ? "shell" : name;
@@ -1002,7 +1015,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
           }
           if (name === "wait_for") {
             const hint = String(args.device || "").toLowerCase();
-            const wd = devs.find((d) => d.id === hint || d.name.toLowerCase() === hint) || (devs.filter((d) => d.online).length === 1 ? devs.find((d) => d.online) : null);
+            const wd = pickDevice(devs, hint, null).dev;
             const check = validateWatch(args.check);
             if (!wd || !check) { messages.push({ role: "tool", tool_call_id: c.id, content: !wd ? "Error: say which computer (its name)." : "Error: the check is not valid. Use process_exit (name or pid), file (path), command (command, until) or url." }); continue; }
             const num2 = (v, lo, hi, d) => (typeof v === "number" && isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
@@ -1017,7 +1030,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
           }
           if (name === "need_you") {
             const hint = String(args.device || "").toLowerCase();
-            const hd = devs.find((d) => d.id === hint || d.name.toLowerCase() === hint) || (devs.filter((d) => d.online).length === 1 ? devs.find((d) => d.online) : null);
+            const hd = pickDevice(devs, hint, null).dev;
             if (!hd) { messages.push({ role: "tool", tool_call_id: c.id, content: "Error: say which computer's browser (its name)." }); continue; }
             const a = await askOwner({ uid, runId, question: args.reason || "I need your help in the browser.", emit, shouldStop, handoff: { deviceId: hd.id, deviceName: hd.name } });
             messages.push({ role: "tool", tool_call_id: c.id, content: a === "yes" ? "The owner finished what you asked in the browser. Carry on (read the page again to see where things are)." : a === "no" ? "The owner could not or did not want to do it. Do not insist; offer another way or stop." : a === "stopped" ? "Stopped by the owner." : "The owner did not respond in time. Tell them what is waiting for them, and stop here." });
@@ -1033,7 +1046,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
             if (a !== "yes") { messages.push({ role: "tool", tool_call_id: c.id, content: a === "no" ? "The owner said NO. Do not do it. Offer an alternative or stop." : "The owner did not approve it. Do not do it." }); continue; }
           }
           const hint = String(args.device || "").toLowerCase();
-          const dev = devs.find((d) => d.id === hint || d.name.toLowerCase() === hint) || (DEVICE_TOOLS.has(name) ? (devs.filter((d) => d.online).length === 1 ? devs.find((d) => d.online) : null) : null);
+          const dev = (DEVICE_TOOLS.has(name) || hint) ? pickDevice(devs, hint, null).dev : null;
           const shown = { ...args }; if (shown.content) shown.content = clip(shown.content, 300); if (shown.code) shown.code = clip(shown.code, 300);
           await emit({ type: "tool_start", id: c.id, name, args: shown, deviceId: dev ? dev.id : "", deviceName: dev ? dev.name : "" });
           await ref.update({ note: clip(args.summary || "", 120) });
