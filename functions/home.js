@@ -1240,19 +1240,38 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
 
   // keep only well-formed history: user / assistant (with tool calls) / tool, starting at a user message
   function cleanMessages(messages) {
-    const out = [];
-    for (const m of messages.slice(-60)) {
+    const all = [];
+    for (const m of messages.slice(-400)) {
       if (!m || typeof m !== "object") continue;
-      if (m.role === "user" && typeof m.content === "string") out.push({ role: "user", content: clip(m.content, 24000) });
+      if (m.role === "user" && typeof m.content === "string") all.push({ role: "user", content: clip(m.content, 24000) });
       else if (m.role === "assistant") {
         const calls = Array.isArray(m.tool_calls) ? m.tool_calls.filter((c) => c && c.id && c.function && c.function.name).slice(0, 8)
           .map((c) => ({ id: String(c.id).slice(0, 80), type: "function", function: { name: String(c.function.name).slice(0, 60), arguments: clip(c.function.arguments || "{}", 60000) } })) : [];
         const msg = { role: "assistant", content: clip(m.content || "", 24000) };
         if (calls.length) msg.tool_calls = calls;
-        out.push(msg);
-      } else if (m.role === "tool" && m.tool_call_id) out.push({ role: "tool", tool_call_id: String(m.tool_call_id).slice(0, 80), content: clip(m.content, 9000) });
+        all.push(msg);
+      } else if (m.role === "tool" && m.tool_call_id) all.push({ role: "tool", tool_call_id: String(m.tool_call_id).slice(0, 80), content: clip(m.content, 9000) });
     }
-    while (out.length && out[0].role !== "user") out.shift();
+    while (all.length && all[0].role !== "user") all.shift();
+    // Keep what was SAID, not every step taken: older turns are cut down to the question and the answer (the long trail of tool steps is dropped),
+    // so a long task never pushes the earlier conversation out of memory.
+    const turns = [];
+    for (const m of all) { if (m.role === "user") turns.push([m]); else if (turns.length) turns[turns.length - 1].push(m); }
+    const sizeOf = (arr) => arr.reduce((a, m) => a + (m.content || "").length + (m.tool_calls ? JSON.stringify(m.tool_calls).length : 0), 0);
+    const flat = (keepFull) => {
+      const out = [];
+      turns.forEach((t, k) => {
+        if (k >= turns.length - keepFull || t.length === 1) { out.push(...t); return; }
+        out.push(t[0]);
+        const said = t.slice(1).filter((m) => m.role === "assistant" && m.content && m.content.trim()).map((m) => m.content.trim());
+        if (said.length) out.push({ role: "assistant", content: clip(said.slice(-3).join("\n\n"), 5000) });
+      });
+      return out;
+    };
+    let out = flat(2);
+    if (sizeOf(out) > 150000) out = flat(1);
+    let drop = 0; // still too big: let the oldest turns go, whole
+    while (out.length > 4 && (sizeOf(out) > 300000 || out.length > 200) && drop < turns.length - 1) { drop++; const keepFrom = turns.length - drop; out = []; turns.forEach((t, k) => { if (k < drop) return; if (k >= turns.length - 1 || t.length === 1) out.push(...t); else { out.push(t[0]); const said = t.slice(1).filter((m) => m.role === "assistant" && m.content && m.content.trim()).map((m) => m.content.trim()); if (said.length) out.push({ role: "assistant", content: clip(said.slice(-3).join("\n\n"), 5000) }); } }); void keepFrom; }
     return out;
   }
 
