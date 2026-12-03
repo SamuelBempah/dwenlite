@@ -247,7 +247,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     // every model runs on the same affordable engine; they differ in how much it is asked to think, how long it may write, and what it costs
     quick: { name: "Cogni Quick", engine: "deepseek-chat", under: "Dwenlite's fast model", blurb: "Fast answers for simple jobs", mult: 0.5, maxTokens: 1500, hint: "MODE: QUICK. Answer directly and briefly. Take the shortest path; do not explore alternatives." },
     standard: { name: "Cogni Standard", engine: "deepseek-chat", under: "Dwenlite's everyday model", blurb: "A good balance for most things", mult: 1, maxTokens: 3000, hint: "" },
-    deep: { name: "Cogni Deep", engine: "deepseek-chat", under: "Dwenlite's thinking model", blurb: "Plans and double-checks. Best for hard, many-step jobs", mult: 1.4, maxTokens: 5000, hint: "MODE: DEEP. For anything non-trivial, first think through the problem and a plan, then act, and check each result against the goal before moving on. Prefer the approach that is most likely to be right the first time." },
+    deep: { name: "Cogni Deep", engine: "deepseek-chat", under: "Dwenlite's thinking model", blurb: "Plans and double-checks. Best for hard, many-step jobs", mult: 1.6, maxTokens: 9000, hint: "MODE: DEEP. For anything non-trivial, first think through the problem and a plan, then act, and check each result against the goal before moving on. Prefer the approach that is most likely to be right the first time." },
   };
   const EFFORTS = {
     low: { name: "Low", blurb: "Quickest. Fewest steps and checks", mult: 0.7, hint: "EFFORT: LOW. Be quick. Use the fewest steps and tool calls that get the job done, skip optional checks, and keep answers short." },
@@ -995,7 +995,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
           if (orOn && eng === "deepseek-chat") {
             try {
               const mx = Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 4000 : 0);
-              return await axios.post("https://openrouter.ai/api/v1/chat/completions", { model: orModel, messages, tools, tool_choice: "auto", max_tokens: mx, temperature: 0.3, frequency_penalty: 0.3, usage: { include: true }, reasoning: { enabled: false } }, { headers: { Authorization: `Bearer ${real(OPENROUTER_API_KEY.value())}`, "Content-Type": "application/json", "HTTP-Referer": "https://cogni.dwenlite.space", "X-Title": "Dwenlite Cogni" }, timeout: 120000 });
+              return await axios.post("https://openrouter.ai/api/v1/chat/completions", { model: orModel, messages, tools, tool_choice: "auto", max_tokens: mx, temperature: 0.3, frequency_penalty: 0.3, usage: { include: true }, reasoning: mcfg === MODELS.deep ? { enabled: true, effort: "medium" } : { enabled: false } }, { headers: { Authorization: `Bearer ${real(OPENROUTER_API_KEY.value())}`, "Content-Type": "application/json", "HTTP-Referer": "https://cogni.dwenlite.space", "X-Title": "Dwenlite Cogni" }, timeout: 120000 });
             } catch (e) {
               const st = e.response && e.response.status; orDownUntil = Date.now() + (st === 400 ? 0 : 5 * 60000);
               logger.warn("OpenRouter chat failed, using DeepSeek directly", st, JSON.stringify((e.response && e.response.data) || e.message).slice(0, 300));

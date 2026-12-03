@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.30.0';
+export const VERSION = '2.30.1';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1569,9 +1569,10 @@ export function createAgent(opts) {
   async function ocrFirst({ image, mime, look }) {
     if (!IS_WIN || localVis.mode === 'first') return null;
     const l = String(look || '').toLowerCase();
-    const wantsText = /\b(read|text|says?|said|message|messages|title|number|name|ocr|caption|subject|sender|unread|words?|written)\b/.test(l);
-    const needsLook = /\b(colou?rs?|icons?|image|pictures?|photos?|where|click|buttons?|layout|looks? like|logo|chart|graph|video|face|shows?|describe)\b/.test(l);
-    if (!wantsText || needsLook) return null;
+    // OCR alone only when the question is purely "what does the text say". Anything about how things look or what state they are in (a switch, a checkbox, colours, buttons, errors, what is open) needs the image model, because text alone cannot show it.
+    const purelyText = /\b(ocr|transcribe|what does (it|that|this) say|read (out |me )?(the )?(text|words|message|messages|subject|title|caption)|copy (the )?text)\b/.test(l);
+    const needsLook = /\b(switch|toggle|on or off|enabled|disabled|checked|unchecked|selected|state|status|slider|checkbox|radio|dropdown|menu|tab|window|dialog|popup|error|colou?rs?|icons?|image|pictures?|photos?|where|click|buttons?|layout|looks? like|logo|chart|graph|video|face|shows?|describe|screen|visible|open|closed|green|red|blue|highlight)\b/.test(l);
+    if (!purelyText || needsLook) return null;
     let sm; try { sm = await shrinkForLocal(image, mime || 'image/jpeg', 1600); } catch { return null; }
     try {
       const ocr = (await windowsOcr(sm.file)).trim();
