@@ -28,7 +28,16 @@ const HOME_SYSTEM =
   "COMPUTER USE\n" +
   "- SPEED MATTERS: the owner wants fast, direct action. Do not write intros or commentary between steps. When several steps do not depend on each other, call their tools together in one turn. Prefer a keyboard shortcut or a direct command over finding and clicking things. Take a screenshot only when you really need to see the screen, not after every step; one check at the end is usually enough. Never repeat a check you have just done.\n" +
   "- Call screenshot with a `look` instruction to see the screen. Coordinates in the result are in SCREENSHOT pixels: pass the very same x and y to click.\n" +
-  "- After every click, typing or key press, take a new screenshot to verify before continuing. If unsure what you clicked, stop and ask.\n" +
+  "- Verify with the cheapest check that works: app_ui read or browser read (text lists) before a screenshot. Check after a short run of actions, not after every click. Only if you are unsure what you clicked, look at the screen.\n" +
+  "FASTEST WAY TO DO THINGS ON A COMPUTER (pick the first that fits)\n" +
+  "1. A command or script. Put several steps into ONE run_shell call (separate them with newlines or semicolons) instead of one call per step. Windows is PowerShell: use cmdlets (Get-ChildItem, Get-Process, Get-CimInstance, Copy-Item, Set-ItemProperty, Invoke-WebRequest), winget for installing and updating programs (add --silent --accept-package-agreements --accept-source-agreements), and Start-Process or the open_url tool to open a web address. Settings pages open directly with ms-settings: addresses (for example start ms-settings:bluetooth). Always pass flags that stop a command asking questions (-y, -Force, -Confirm:$false), because nobody is there to answer.\n" +
+  "2. The tools made for the job: document (Word, Excel, PDF, CSV), find_files, pc_health, git, github, clipboard, open_url, open_app, then app_ui or browser, which list what is on screen as numbered text and are much faster than pictures.\n" +
+  "3. Keyboard shortcuts through press_key.\n" +
+  "4. Screenshot and click only as the last resort.\n" +
+  "- Run independent steps in the same turn: call all the tools that do not depend on each other together, and they will run at the same time.\n" +
+  "- Do not guess paths or names: use find_files, list_dir or a command to find them first, in the same turn as other reads.\n" +
+  "- If a command fails, read the error and change the approach at once (another command, another tool). Never run the same failing thing again. If a step has no result after one retry, move on to a different way instead of waiting.\n" +
+  "- Keep every command short-running. For anything that may take more than about a minute, start it detached, and use wait_for.\n" +
   "- Prefer a command or a direct file edit over clicking when it does the job more reliably.\n" +
   "- If several devices are online and it is not obvious which to use, ask. With one online device, use it.\n\n" +
   "CODING\n" +
@@ -482,6 +491,15 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     if (pcs.length === 1) return { dev: pcs[0] };
     return { dev: null, why: on.length ? `More than one device is online: ${on.map((x) => `${x.name}${x.platform ? ` (${x.platform})` : ""}`).join(", ")}. Call the tool again with "device" set to one of these names.` : (devs.length ? `No device is online right now (${devs.map((x) => x.name).join(", ")}).` : "No device is connected to this account.") };
   }
+  // a computer that is busy with a task asks for its next job and waits on the server for it: the job reaches it the moment it is created, not at its next look
+  function waitForPendingJob(deviceId, ms) {
+    return new Promise((resolve) => {
+      let done = false; let unsub = () => {}; let timer = null;
+      const finish = () => { if (done) return; done = true; clearTimeout(timer); try { unsub(); } catch (e) { /* closed */ } resolve(); };
+      timer = setTimeout(finish, ms);
+      try { unsub = db.collection("homeJobs").where("deviceId", "==", deviceId).where("status", "==", "pending").limit(1).onSnapshot((snap) => { if (!snap.empty) finish(); }, finish); } catch (e) { finish(); }
+    });
+  }
   async function execUnattended({ uid, name, args, devs, deviceId, allowActions, deadline, googleToken, shouldStop, tz, projectId, onImage, free }) {
     if (free && SERVER_TOOLS.has(name) && name !== "journal") return "Not available in free time.";
     if (free && !free.force) { const la = Number((await getSettings(uid)).lastActive) || 0; if (Date.now() - la < 12000) return "The owner is back and using Dwenlite. Stop here, do not use the computer any more, and write your short note."; } // free time always gives way to the owner
@@ -513,16 +531,20 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     const jref = db.collection("homeJobs").doc();
     await jref.set({ ownerUid: uid, deviceId: dev.id, type, args: jobArgs, summary: "Saved routine", status: "pending", createdAt: Date.now() });
     const limit = Math.min(deadline, Date.now() + (type === "shell" || type === "run_tests" ? 330000 : type === "screenshot" || type === "browser" ? 240000 : type === "fix_antivirus" ? 200000 : type === "send_file" || type === "fetch_file" ? 600000 : 150000)); // reading a picture can take a while on our own model
-    while (Date.now() < limit) {
-      await new Promise((r) => setTimeout(r, JOB_POLL_MS));
-      if (shouldStop && (await shouldStop())) { await jref.update({ status: "cancelled", finishedAt: Date.now() }).catch(() => {}); return "Stopped by the owner."; }
-      const j = await jref.get();
-      const st = j.data().status;
-      if (st === "done" || st === "error") {
-        if (st === "done" && args.show && onImage && j.data().image) onImage(j.data().image); // a picture the owner asked to see
-        return `${st === "error" ? "ERROR: " : ""}${clip(j.data().result || "(no output)", 6000)}${st === "done" && args.show && j.data().image ? "\n[The picture is shown to the owner in the chat. Tell them it is there; do not describe it at length.]" : ""}`;
+    let landed = null; const landedP = new Promise((r) => { landed = r; }); let unsub = null; let live = false;
+    try { unsub = jref.onSnapshot((sn) => { const d = sn.data(); if (d && (d.status === "done" || d.status === "error")) landed(); }, () => {}); live = typeof unsub === "function"; } catch (e) { live = false; } // the answer wakes this up at once; the short timer below is only a safety net
+    try {
+      while (Date.now() < limit) {
+        await Promise.race([landedP, new Promise((r) => setTimeout(r, live ? 1000 : JOB_POLL_MS))]);
+        if (shouldStop && (await shouldStop())) { await jref.update({ status: "cancelled", finishedAt: Date.now() }).catch(() => {}); return "Stopped by the owner."; }
+        const j = await jref.get();
+        const st = j.data().status;
+        if (st === "done" || st === "error") {
+          if (st === "done" && args.show && onImage && j.data().image) onImage(j.data().image); // a picture the owner asked to see
+          return `${st === "error" ? "ERROR: " : ""}${clip(j.data().result || "(no output)", 6000)}${st === "done" && args.show && j.data().image ? "\n[The picture is shown to the owner in the chat. Tell them it is there; do not describe it at length.]" : ""}`;
+        }
       }
-    }
+    } finally { try { if (live) unsub(); } catch (e) { /* closed */ } }
     await jref.update({ status: "cancelled", finishedAt: Date.now() });
     return `${dev.name} did not finish in time (is the agent running?).`;
   }
@@ -938,7 +960,8 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
       messages.push({ role: "tool", tool_call_id: run.pendingToolId, content: String(run.watchResult || "The wait ended.") });
       await ref.update({ pendingToolId: "", watchId: "", watchResult: "" });
     }
-    const emit = async (ev) => { n++; await db.collection("homeEvents").doc(`${runId}_${n}`).set({ ownerUid: uid, runId, n, at: Date.now(), ...ev }); await ref.update({ eventCount: n }); };
+    let emitChain = Promise.resolve(); // events are written one after another, so several tools running at once cannot scramble their order
+    const emit = (ev) => { n++; const my = n; const p = emitChain.then(async () => { await db.collection("homeEvents").doc(`${runId}_${my}`).set({ ownerUid: uid, runId, n: my, at: Date.now(), ...ev }); await ref.update({ eventCount: my }); }); emitChain = p.catch(() => {}); return p; };
     const finish = async (status, text) => {
       await emit({ type: "done", status, text: clip(text, 6000), points: Math.round(ptsTotal), model: mcfg.name, effort: ecfg.name, messages: clipMsgs(messages.slice(run.baseLen)) });
       await ref.update({ status, text: clip(text, 4000), finishedAt: Date.now(), msgs: "", note: "" });
@@ -950,6 +973,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
       if (Date.now() - (cur.lastPoll || 0) > 20000) { try { const first = String(text || "Finished.").replace(/[#*`_>\[\]]/g, "").split(/(?<=[.!?])\s+/)[0]; await notify(uid, { title: status === "error" ? "Hit a problem: " + clip(run.name, 40) : status === "stopped" ? "Stopped: " + clip(run.name, 40) : "Done: " + clip(run.name, 50), body: clip(first, 140) }); } catch (e) { /* optional */ } }
     };
     const devs = (await buildSystemPrompt(uid, { tz: run.tz, projectId: run.projectId })).devs;
+    for (const d of devs) if (d.online) db.collection("homeDevices").doc(d.id).update({ viewUntil: Date.now() + 45000 }).catch(() => {}); // wake the computers up now, so the first command does not wait for their slow idle check
     const linkedG = await googleLinked(uid);
     const tools = TOOLS.filter((t) => t.function.name !== "run_js" && (!t.function.name.startsWith("google_") || ctx.googleToken || linkedG));
     const shouldStop = async () => !!(await ref.get()).data().stop;
@@ -1002,9 +1026,47 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
           await ref.update({ step: step + 1, msgs: JSON.stringify(compact(messages)), trail: JSON.stringify(trail.slice(-40)) });
           continue;
         }
+        const generic = async (c, args, name) => {
+        const hint = String(args.device || "").toLowerCase();
+        const dev = (DEVICE_TOOLS.has(name) || hint) ? pickDevice(devs, hint, null).dev : null;
+        const shown = { ...args }; if (shown.content) shown.content = clip(shown.content, 300); if (shown.code) shown.code = clip(shown.code, 300);
+        await emit({ type: "tool_start", id: c.id, name, args: shown, deviceId: dev ? dev.id : "", deviceName: dev ? dev.name : "" });
+        await ref.update({ note: clip(args.summary || "", 120) });
+        let out; let shownImage = "";
+        try { out = await execUnattended({ uid, name, args, devs, deviceId: dev ? dev.id : "", allowActions: true, deadline: started + 420000, googleToken: ctx.googleToken, shouldStop, tz: run.tz, projectId: run.projectId, onImage: (img) => { shownImage = img; } }); } catch (e) { out = `Error: ${clip(e.message, 300)}`; }
+        // Windows Security blocked it: offer to add Dwenlite to its allowed list (a Windows permission window appears on the computer), then try again
+        if (dev && DEVICE_TOOLS.has(name) && name !== "fix_antivirus" && /Windows Security \(the antivirus\) blocked something Dwenlite just tried to do/.test(String(out)) && !avAsked.has(dev.id)) {
+          avAsked.add(dev.id);
+          const ans = await askOwner({ uid, runId, question: "Windows Security (your antivirus) blocked this. May I add Dwenlite to its allowed list? A Windows permission window will appear on your computer: choose Yes there. Then I will try again.", emit, shouldStop });
+          if (ans === "yes") {
+            await ref.update({ note: "Waiting for you to choose Yes in the Windows permission window" });
+            let fixed = ""; try { fixed = await execUnattended({ uid, name: "fix_antivirus", args: {}, devs, deviceId: dev.id, allowActions: true, deadline: started + 420000, shouldStop }); } catch (e) { fixed = `ERROR: ${e.message}`; }
+            if (/^ERROR/.test(String(fixed))) out = `${out}\n[The owner agreed, but Windows did not receive the permission: ${clip(fixed, 200)} Tell them to follow the steps by hand.]`;
+            else { try { out = await execUnattended({ uid, name, args, devs, deviceId: dev.id, allowActions: true, deadline: started + 420000, googleToken: ctx.googleToken, shouldStop, tz: run.tz, projectId: run.projectId, onImage: (img) => { shownImage = img; } }); } catch (e) { out = `Error: ${clip(e.message, 300)}`; } }
+          } else if (ans === "no") out = `${out}\n[The owner chose not to add Dwenlite to the allowed list now. Do not ask again in this conversation; carry on without that action.]`;
+        }
+        const failed = /^(Error:|ERROR:)/.test(String(out)) || /^Stopped by the owner/.test(String(out));
+        if (planOpen) { sincePlan++; if (sincePlan >= 2 && sincePlan % 2 === 0) out = `${out}\n\n[Reminder: update the plan now. Mark finished steps done and the one you are on as doing, so the owner sees progress.]`; }
+        await emit({ type: "tool_end", id: c.id, status: failed ? "error" : "done", output: clip(out, 1500) });
+        if (shownImage && shownImage.length < 800000) await emit({ type: "image", id: `img_${c.id}`, image: shownImage, caption: clip(args.summary || args.look || "", 120), deviceName: dev ? dev.name : "" });
+        if (name !== "update_plan" && !SERVER_TOOLS.has(name)) trail.push({ name, ok: !failed, what: clip(args.summary || "", 100) });
+        return { role: "tool", tool_call_id: c.id, content: clip(out, 7000) };
+        };
+        // read-only looks (files, folders, system info, searches) that come in the same turn run at the same time
+        const PAR_OK = new Set(["read_file", "list_dir", "system_info", "find_files", "list_windows", "pc_health", "web_search", "read_page"]);
+        const answered = new Set();
+        const par = calls.filter((c) => PAR_OK.has(c.function.name));
+        let parDone = false;
         for (const c of calls) {
+          if (answered.has(c.id)) continue;
           let args = {}; try { args = JSON.parse(c.function.arguments || "{}"); } catch (e) { /* bad json */ }
           const name = c.function.name;
+          if (!parDone && par.length >= 2 && PAR_OK.has(name)) { // the first of several read-only looks: do them all together now
+            parDone = true;
+            const res = await Promise.all(par.map((pc) => { let a = {}; try { a = JSON.parse(pc.function.arguments || "{}"); } catch (e) { /* bad json */ } return generic(pc, a, pc.function.name); }));
+            res.forEach((m, i) => { messages.push(m); answered.add(par[i].id); });
+            continue;
+          }
           if (name === "update_plan") {
             const steps = (Array.isArray(args.steps) ? args.steps : []).map((x) => ({ text: clip(x && x.text, 200), status: ["pending", "doing", "done"].includes(x && x.status) ? x.status : "pending" })).filter((x) => x.text).slice(0, 12);
             if (steps.length && !steps.some((x) => x.status === "doing")) { const nx = steps.find((x) => x.status === "pending"); if (nx) nx.status = "doing"; }
@@ -1023,7 +1085,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
             const wref = db.collection("homeWatches").doc();
             await wref.set({ ownerUid: uid, runId, deviceId: wd.id, check, everyS: Math.round(num2(args.every_s, 5, 300, 15)), until: Date.now() + Math.round(num2(args.max_minutes, 1, 480, 60)) * 60000, status: "active", note, createdAt: Date.now() });
             checksCache.delete(wd.id);
-            for (const c2 of calls.slice(calls.indexOf(c) + 1)) messages.push({ role: "tool", tool_call_id: c2.id, content: "Not run: you asked to wait first. Ask again after the wait if you still need it." });
+            for (const c2 of calls.slice(calls.indexOf(c) + 1)) if (!answered.has(c2.id)) messages.push({ role: "tool", tool_call_id: c2.id, content: "Not run: you asked to wait first. Ask again after the wait if you still need it." });
             await emit({ type: "watch", id: wref.id, note, deviceName: wd.name });
             await ref.update({ status: "waiting", pendingToolId: c.id, watchId: wref.id, step: step + 1, msgs: JSON.stringify(compact(messages)), trail: JSON.stringify(trail.slice(-40)), note: `Waiting: ${note}` });
             return;
@@ -1045,30 +1107,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
             const a = await askOwner({ uid, runId, question: `${clip(args.summary || "Run a command that can delete or change things", 200)} - OK to go ahead?`, emit, shouldStop });
             if (a !== "yes") { messages.push({ role: "tool", tool_call_id: c.id, content: a === "no" ? "The owner said NO. Do not do it. Offer an alternative or stop." : "The owner did not approve it. Do not do it." }); continue; }
           }
-          const hint = String(args.device || "").toLowerCase();
-          const dev = (DEVICE_TOOLS.has(name) || hint) ? pickDevice(devs, hint, null).dev : null;
-          const shown = { ...args }; if (shown.content) shown.content = clip(shown.content, 300); if (shown.code) shown.code = clip(shown.code, 300);
-          await emit({ type: "tool_start", id: c.id, name, args: shown, deviceId: dev ? dev.id : "", deviceName: dev ? dev.name : "" });
-          await ref.update({ note: clip(args.summary || "", 120) });
-          let out; let shownImage = "";
-          try { out = await execUnattended({ uid, name, args, devs, deviceId: dev ? dev.id : "", allowActions: true, deadline: started + 420000, googleToken: ctx.googleToken, shouldStop, tz: run.tz, projectId: run.projectId, onImage: (img) => { shownImage = img; } }); } catch (e) { out = `Error: ${clip(e.message, 300)}`; }
-          // Windows Security blocked it: offer to add Dwenlite to its allowed list (a Windows permission window appears on the computer), then try again
-          if (dev && DEVICE_TOOLS.has(name) && name !== "fix_antivirus" && /Windows Security \(the antivirus\) blocked something Dwenlite just tried to do/.test(String(out)) && !avAsked.has(dev.id)) {
-            avAsked.add(dev.id);
-            const ans = await askOwner({ uid, runId, question: "Windows Security (your antivirus) blocked this. May I add Dwenlite to its allowed list? A Windows permission window will appear on your computer: choose Yes there. Then I will try again.", emit, shouldStop });
-            if (ans === "yes") {
-              await ref.update({ note: "Waiting for you to choose Yes in the Windows permission window" });
-              let fixed = ""; try { fixed = await execUnattended({ uid, name: "fix_antivirus", args: {}, devs, deviceId: dev.id, allowActions: true, deadline: started + 420000, shouldStop }); } catch (e) { fixed = `ERROR: ${e.message}`; }
-              if (/^ERROR/.test(String(fixed))) out = `${out}\n[The owner agreed, but Windows did not receive the permission: ${clip(fixed, 200)} Tell them to follow the steps by hand.]`;
-              else { try { out = await execUnattended({ uid, name, args, devs, deviceId: dev.id, allowActions: true, deadline: started + 420000, googleToken: ctx.googleToken, shouldStop, tz: run.tz, projectId: run.projectId, onImage: (img) => { shownImage = img; } }); } catch (e) { out = `Error: ${clip(e.message, 300)}`; } }
-            } else if (ans === "no") out = `${out}\n[The owner chose not to add Dwenlite to the allowed list now. Do not ask again in this conversation; carry on without that action.]`;
-          }
-          const failed = /^(Error:|ERROR:)/.test(String(out)) || /^Stopped by the owner/.test(String(out));
-          if (planOpen) { sincePlan++; if (sincePlan >= 2 && sincePlan % 2 === 0) out = `${out}\n\n[Reminder: update the plan now. Mark finished steps done and the one you are on as doing, so the owner sees progress.]`; }
-          await emit({ type: "tool_end", id: c.id, status: failed ? "error" : "done", output: clip(out, 1500) });
-          if (shownImage && shownImage.length < 800000) await emit({ type: "image", id: `img_${c.id}`, image: shownImage, caption: clip(args.summary || args.look || "", 120), deviceName: dev ? dev.name : "" });
-          if (name !== "update_plan" && !SERVER_TOOLS.has(name)) trail.push({ name, ok: !failed, what: clip(args.summary || "", 100) });
-          messages.push({ role: "tool", tool_call_id: c.id, content: clip(out, 7000) });
+          messages.push(await generic(c, args, name));
         }
         await ref.update({ step: step + 1, msgs: JSON.stringify(compact(messages)), trail: JSON.stringify(trail.slice(-40)) });
       }
@@ -1488,6 +1527,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
               let checks = []; try { checks = await checksFor(ref.id); } catch (e) { /* optional */ }
               if (wasAway) { try { const rq = await db.collection("homeRoutines").where("deviceId", "==", ref.id).get(); for (const rd of rq.docs) if (rd.data().trigger && rd.data().trigger.kind === "online") await fireTrigger(rd.id, rd.data(), `The computer "${snap.data().name}" just came back online after ${Math.round(gap / 60000)} minutes away.`); } catch (e) { logger.warn("online trigger failed", e.message); } }
               if (body.noJob) return res.status(200).json({ job: null, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "off", localVisionModel: snap.data().localVisionModel || "", checks } }); // a heartbeat while a long job is running
+              if (body.wait && (snap.data().viewUntil || 0) > Date.now()) await waitForPendingJob(ref.id, 12000);
               const q = await db.collection("homeJobs").where("deviceId", "==", ref.id).where("status", "==", "pending").limit(10).get();
               const docs = q.docs.sort((a, b) => (a.data().createdAt || 0) - (b.data().createdAt || 0));
               for (const d of docs) {

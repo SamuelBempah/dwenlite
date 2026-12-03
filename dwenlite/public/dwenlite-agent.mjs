@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.29.0';
+export const VERSION = '2.30.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -2115,6 +2115,7 @@ export function createAgent(opts) {
         const child = IS_WIN
           ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', a.command], { cwd, windowsHide: true })
           : spawn('/bin/sh', ['-c', a.command], { cwd, detached: true });
+        try { child.stdin && child.stdin.end(); } catch { /* nothing to close */ } // a command that waits for typed input (pause, Read-Host, a y/n question) now stops at once instead of hanging until the time limit
         let out = '';
         const add = (d) => { if (out.length < MAX_OUT * 2) out += d.toString(); };
         child.stdout.on('data', add); child.stderr.on('data', add);
@@ -2298,7 +2299,7 @@ Start-Process $u`;
     try {
     while (!stop.stopped) {
       try {
-        const { job, config } = await api('agent_poll', pollBody({}));
+        const { job, config } = await api('agent_poll', pollBody(state.fast ? { wait: true } : {})); // while busy, the server holds the request and answers the moment a job exists
         fails = 0; state.lastOk = Date.now();
         applyConfig(config);
         if (job) {
