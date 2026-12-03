@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.30.1';
+export const VERSION = '2.30.2';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -371,7 +371,7 @@ $g2.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityB
 $g2.DrawImage($bmp,0,0,$w,$h)
 $enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
 $ep=New-Object System.Drawing.Imaging.EncoderParameters 1
-$ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality),([int64]60)
+$ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality),([int64]82)
 $small.Save($Out,$enc,$ep)
 Write-Output ("{0}x{1}x{2}x{3}|{4}" -f $b.Width,$b.Height,$offX,$offY,$script:FoundTitle)
 `;
@@ -2169,14 +2169,14 @@ Start-Process $u`;
       let shotTitle = ''; let offX = 0; let offY = 0; let screenW; let screenH; let pointsW; let pointsH; let file = out;
       try {
         if (IS_WIN) {
-          const grab = (app) => ps(psFile('shot', PS_SHOT), ['-Out', out, '-MaxW', '1024', ...(app ? ['-App', String(app)] : [])]); // (an empty text would be lost on the way to PowerShell, so the app is only passed when there is one)
+          const grab = (app) => ps(psFile('shot', PS_SHOT), ['-Out', out, '-MaxW', '1600', ...(app ? ['-App', String(app)] : [])]); // (an empty text would be lost on the way to PowerShell, so the app is only passed when there is one)
           const r = await grab(a.app);
           const [dims, ttl] = r.stdout.trim().split('|'); [screenW, screenH, offX, offY] = dims.split('x').map(Number); shotTitle = (ttl || '').trim();
         } else if (IS_MAC) {
           await run('screencapture', ['-x', '-t', 'jpg', out]);
           const dims = await run('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', out]);
           screenW = Number(/pixelWidth:\s*(\d+)/.exec(dims.stdout)[1]); screenH = Number(/pixelHeight:\s*(\d+)/.exec(dims.stdout)[1]);
-          await run('sips', ['-Z', '1024', '--setProperty', 'formatOptions', '60', out]);
+          await run('sips', ['-Z', '1600', '--setProperty', 'formatOptions', '80', out]);
           try { const b = await run('osascript', ['-e', 'tell application "Finder" to get bounds of window of desktop']); const n = b.stdout.trim().split(',').map((x) => Number(x.trim())); pointsW = n[2]; pointsH = n[3]; } catch { /* use pixels */ }
         } else {
           const tries = [['import', ['-window', 'root', out]], ['scrot', ['-o', out]], ['gnome-screenshot', ['-f', out]], ['grim', [out]]];
@@ -2185,7 +2185,7 @@ Start-Process $u`;
           if (!ok) throw new Error('No screenshot tool found. Install one of: imagemagick (import), scrot, gnome-screenshot or grim.');
           const sz = imageSize(fs.readFileSync(out)); screenW = sz.w; screenH = sz.h;
           const conv = (await have('magick')) ? ['magick', []] : (await have('convert')) ? ['convert', []] : null;
-          if (conv && screenW > 1024) { const small = out.replace(/\.png$/, '-s.jpg'); await run(conv[0], [out, '-resize', '1024x', '-quality', '60', small]); file = small; }
+          if (conv && screenW > 1600) { const small = out.replace(/\.png$/, '-s.jpg'); await run(conv[0], [out, '-resize', '1600x', '-quality', '80', small]); file = small; }
         }
       } catch (e) {
         const why = (e.stderr || e.message).toString().trim();
