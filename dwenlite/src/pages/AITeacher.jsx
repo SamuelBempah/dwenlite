@@ -2334,21 +2334,6 @@ const AITeacher = () => {
             </motion.div>
           </motion.div>
 
-          {/* The teacher's pointer stick (only while the chalkboard is up) */}
-          <AnimatePresence>
-            {boardShow && board && (
-              <motion.div
-                key="stick"
-                className="absolute z-20 left-[17%] bottom-[8.5rem] pointer-events-none origin-left"
-                style={{ width: 120, height: 5, borderRadius: 3, background: 'linear-gradient(#d9b27c,#8b5e34)', rotate: -38 }}
-                initial={{ opacity: 0, scaleX: 0 }}
-                animate={isSpeaking ? { opacity: 1, scaleX: 1, rotate: [-38, -30, -42, -34, -38] } : { opacity: 1, scaleX: 1, rotate: -38 }}
-                exit={{ opacity: 0, scaleX: 0 }}
-                transition={isSpeaking ? { duration: 2.4, repeat: Infinity, ease: 'easeInOut' } : { duration: 0.5 }}
-              />
-            )}
-          </AnimatePresence>
-
           {/* Realtime Animated Captions */}
           <div className="w-full max-w-4xl px-6 pb-8 pt-4 text-center z-30 min-h-[5rem] flex flex-col justify-end pointer-events-none shrink-0">
             <AnimatePresence mode="wait">
