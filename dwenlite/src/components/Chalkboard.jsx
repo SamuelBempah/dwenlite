@@ -228,7 +228,7 @@ function Item({ it }) {
 }
 
 // The board fades in, the items appear as the Teacher gets to them, and the stick taps the newest one.
-export default function Chalkboard({ items, show, spoken, speaking }) {
+export default function Chalkboard({ items, show, spoken, speaking, boardId = 0 }) {
   useEffect(() => { // chalk handwriting font, loaded once
     if (document.getElementById('chalk-font')) return;
     const l = document.createElement('link'); l.id = 'chalk-font'; l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&display=swap';
@@ -246,16 +246,30 @@ export default function Chalkboard({ items, show, spoken, speaking }) {
           style={{ background: 'radial-gradient(ellipse at 30% 20%, #2f4a3d 0%, #1f3329 70%, #182820 100%)', border: '10px solid #6b4a2b', boxShadow: 'inset 0 0 60px rgba(0,0,0,0.55), 0 10px 40px rgba(0,0,0,0.6)' }}
         >
           <div className="absolute inset-0 opacity-[0.08]" style={{ background: 'repeating-linear-gradient(115deg, #fff 0 1px, transparent 1px 7px)' }} />
-          <div className="relative h-full overflow-hidden pl-[22%] md:pl-[18%] pr-4 md:pr-8 py-4 md:py-6 flex flex-col justify-start gap-3 md:gap-4">
-            {visible.map((it, i) => {
-              const cur = speaking && i === visible.length - 1 && visible.length > 1; // the item being talked about glows
-              return (
-                <motion.div key={i} animate={{ filter: cur ? ['drop-shadow(0 0 0px rgba(253,230,138,0))', 'drop-shadow(0 0 9px rgba(253,230,138,0.95))', 'drop-shadow(0 0 0px rgba(253,230,138,0))'] : 'drop-shadow(0 0 0px rgba(253,230,138,0))' }} transition={cur ? { duration: 1.8, repeat: Infinity, delay: 1 } : { duration: 0.4 }}>
-                  <Item it={it} />
-                </motion.div>
-              );
-            })}
-          </div>
+          {/* The writing stays until the Teacher moves on; then an eraser wipes it away and the next lesson is written */}
+          <AnimatePresence>
+            <motion.div
+              key={boardId}
+              className="absolute inset-0 pl-[22%] md:pl-[18%] pr-4 md:pr-8 py-4 md:py-6 flex flex-col justify-start gap-3 md:gap-4 overflow-hidden"
+              initial={{ opacity: boardId ? 0 : 1 }} animate={{ opacity: 1, transition: { delay: boardId ? 0.9 : 0, duration: 0.3 } }}
+              exit={{ clipPath: 'inset(0% 0% 0% 100%)', transition: { duration: 0.8, ease: 'easeInOut' } }}
+            >
+              {visible.map((it, i) => {
+                const cur = speaking && i === visible.length - 1 && visible.length > 1; // the item being talked about glows
+                return (
+                  <motion.div key={i} animate={{ filter: cur ? ['drop-shadow(0 0 0px rgba(253,230,138,0))', 'drop-shadow(0 0 9px rgba(253,230,138,0.95))', 'drop-shadow(0 0 0px rgba(253,230,138,0))'] : 'drop-shadow(0 0 0px rgba(253,230,138,0))' }} transition={cur ? { duration: 1.8, repeat: Infinity, delay: 1 } : { duration: 0.4 }}>
+                    <Item it={it} />
+                  </motion.div>
+                );
+              })}
+            </motion.div>
+            {boardId > 0 && (
+              <motion.div key={`eraser${boardId}`} className="absolute top-0 bottom-0 w-10 z-10"
+                style={{ background: 'linear-gradient(90deg, rgba(220,215,200,0.0), rgba(220,215,200,0.55))', borderRight: '8px solid #cfc8b4' }}
+                initial={{ left: '-4%', opacity: 1 }} animate={{ left: '-4%', opacity: 0 }}
+                exit={{ left: '104%', opacity: [1, 1, 0], transition: { duration: 0.8, ease: 'easeInOut' } }} />
+            )}
+          </AnimatePresence>
           <div className="absolute bottom-0 inset-x-0 h-3 bg-[#7c5a36]" />
         </motion.div>
       )}

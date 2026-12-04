@@ -134,6 +134,9 @@ const AITeacher = () => {
   const [boardShow, setBoardShow] = useState(false);
   const [boardSpoken, setBoardSpoken] = useState(0); // how many sentences have been spoken so far
   const boardRef = useRef(null);
+  const hadBoardRef = useRef(false); // a board is already on the wall (so the next one wipes it first)
+  const [boardId, setBoardId] = useState(0);     // changes with every new board, so the old one is wiped before the next is written
+  const [boardLive, setBoardLive] = useState(false); // true while the board being shown belongs to the reply being spoken
   const [showRecap, setShowRecap] = useState(false);
   const [recapText, setRecapText] = useState('');
   const [recapLoading, setRecapLoading] = useState(false);
@@ -1658,14 +1661,12 @@ const AITeacher = () => {
     }
   };
 
-  useEffect(() => { // the board stays a few seconds after the Teacher stops, then fades and the Teacher grows back
-    if (isSpeaking || !boardShow) return undefined;
-    const t = setTimeout(() => setBoardShow(false), 7000);
-    return () => clearTimeout(t);
-  }, [isSpeaking, boardShow]);
-  const showBoard = (b) => { boardRef.current = b; setBoard(b); setBoardShow(true); };
+  useEffect(() => { // the board stays for the whole lesson; it is only taken down when the session ends
+    if (uiStep === 4 || uiStep === 2) { boardRef.current = null; hadBoardRef.current = false; setBoard(null); setBoardShow(false); setBoardLive(false); setBoardId(0); }
+  }, [uiStep]);
+  const showBoard = (b) => { const had = hadBoardRef.current; hadBoardRef.current = true; boardRef.current = b; setBoard(b); if (had) setBoardId((n) => n + 1); setBoardShow(true); setBoardLive(true); };
   const generateAIResponse = async (prompt, history) => {
-    boardRef.current = null; setBoard(null); setBoardShow(false); setBoardSpoken(0);
+    boardRef.current = null; setBoardLive(false); setBoardSpoken(0); // (the old board stays up until a new one replaces it)
     setIsThinking(true);
     setEyeEmotion('closed');
     setTimeout(() => {
@@ -2166,7 +2167,7 @@ const AITeacher = () => {
         <div className="relative w-full h-full flex flex-col items-center justify-center">
 
           {/* Avatar Container inside Video Frame */}
-          <Chalkboard items={board} show={boardShow} spoken={boardSpoken} speaking={isSpeaking} />
+          <Chalkboard items={board} show={boardShow} spoken={boardSpoken} speaking={isSpeaking && boardLive} boardId={boardId} />
           <motion.div
             className="relative z-10 flex-1 flex items-center justify-center w-full min-h-0"
             style={{ transformOrigin: '2% 96%' }}
