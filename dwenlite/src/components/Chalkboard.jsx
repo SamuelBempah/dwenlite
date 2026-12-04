@@ -9,6 +9,7 @@ const COLORS = { white: '#f4f1e8', yellow: '#fde68a', green: '#86efac', red: '#f
 const col = (c) => COLORS[c] || COLORS.white;
 const str = (v, n = 90) => String(v == null ? '' : v).replace(/[<>]/g, '').slice(0, n);
 const list = (v, n = 6) => (Array.isArray(v) ? v.slice(0, n).map((x) => str(x, 60)).filter(Boolean) : []);
+const icon = (v, d) => { const x = String(v || '').trim().slice(0, 4); return /\p{Extended_Pictographic}/u.test(x) ? x : d; };
 const FONT = "'Caveat','Segoe Print','Comic Sans MS','Bradley Hand',cursive";
 
 export function parseBoard(raw) {
@@ -43,6 +44,14 @@ export function parseBoard(raw) {
         const a = it.a || {}; const b = it.b || {};
         if (str(a.h) && str(b.h)) items.push({ ...base, t: 'compare', a: { h: str(a.h, 30), items: list(a.items, 4) }, b: { h: str(b.h, 30), items: list(b.items, 4) } });
         break;
+      }
+      case 'cycle': { const l = list(it.steps, 6); if (l.length >= 3) items.push({ ...base, t: 'cycle', steps: l, icon: icon(it.icon, '●') }); break; }
+      case 'process': { const l = list(it.steps, 5); if (l.length >= 2) items.push({ ...base, t: 'process', steps: l, icon: icon(it.icon, '⚪') }); break; }
+      case 'fill': { const v = Number(it.v); if (isFinite(v)) items.push({ ...base, t: 'fill', v: Math.max(0, Math.min(100, v)), l: str(it.l, 30) }); break; }
+      case 'balance': items.push({ ...base, t: 'balance', l: str(it.l, 20) || 'A', r: str(it.r, 20) || 'B', tip: ['left', 'right'].includes(it.tip) ? it.tip : 'equal' }); break;
+      case 'grow': {
+        const from = Math.max(0, Math.min(10, Math.round(Number(it.from)) || 1)); const to = Math.max(0, Math.min(10, Math.round(Number(it.to)) || 0));
+        items.push({ ...base, t: 'grow', from, to, l: str(it.l, 30), icon: icon(it.icon, '🌱') }); break;
       }
       default: break;
     }
@@ -134,6 +143,86 @@ function Item({ it }) {
           ))}
         </div>
       );
+    case 'cycle': {
+      const n = it.steps.length; const R = 78; const cx = 170; const cy = 100;
+      const pos = it.steps.map((_, i) => { const a = -Math.PI / 2 + (i / n) * Math.PI * 2; return [cx + R * Math.cos(a), cy + R * Math.sin(a)]; });
+      const K = 48; // the traveller follows the circle, not the straight lines between the stages
+      const xs = Array.from({ length: K + 1 }, (_, i) => cx + R * Math.cos(-Math.PI / 2 + (i / K) * Math.PI * 2));
+      const ys = Array.from({ length: K + 1 }, (_, i) => cy + R * Math.sin(-Math.PI / 2 + (i / K) * Math.PI * 2));
+      return (
+        <svg viewBox="0 0 340 200" className="w-full max-w-md mx-auto">
+          <motion.circle cx={cx} cy={cy} r={R} fill="none" stroke={COLORS.white} strokeWidth="2.5" strokeDasharray="6 7" {...draw(0, 1.2)} />
+          {pos.map((p, i) => (
+            <motion.g key={i} {...write(0.3 + i * 0.35)}>
+              <circle cx={p[0]} cy={p[1]} r="5" fill={COLORS.yellow} />
+              <text x={p[0] + (p[0] > cx + 5 ? 10 : p[0] < cx - 5 ? -10 : 0)} y={p[1] + (p[1] < cy - 5 ? -12 : p[1] > cy + 5 ? 22 : 5)} textAnchor={p[0] > cx + 5 ? 'start' : p[0] < cx - 5 ? 'end' : 'middle'} fontSize="17" fill={color} style={{ fontFamily: FONT }}>{it.steps[i]}</text>
+            </motion.g>
+          ))}
+          <motion.text fontSize="22" textAnchor="middle" dominantBaseline="central" initial={{ x: xs[0], y: ys[0], opacity: 0 }} animate={{ x: xs, y: ys, opacity: 1 }}
+            transition={{ x: { duration: 2 * n, repeat: Infinity, ease: 'linear', delay: 0.8 }, y: { duration: 2 * n, repeat: Infinity, ease: 'linear', delay: 0.8 }, opacity: { delay: 0.8 } }}>{it.icon}</motion.text>
+        </svg>
+      );
+    }
+    case 'process': {
+      const n = it.steps.length; const W = 520; const xs = it.steps.map((_, i) => 50 + (i * (W - 100)) / (n - 1));
+      return (
+        <svg viewBox={`0 0 ${W} 90`} className="w-full max-w-xl mx-auto">
+          <motion.path d={`M${xs[0]} 40 H${xs[n - 1]}`} stroke={COLORS.white} strokeWidth="3" strokeDasharray="2 8" strokeLinecap="round" {...draw(0, 0.9)} />
+          {xs.map((x, i) => (
+            <motion.g key={i} {...write(0.3 + i * 0.3)}>
+              <circle cx={x} cy="40" r="7" fill={COLORS.yellow} />
+              <text x={x} y="78" textAnchor="middle" fontSize="18" fill={color} style={{ fontFamily: FONT }}>{it.steps[i]}</text>
+            </motion.g>
+          ))}
+          <motion.text fontSize="26" textAnchor="middle" dominantBaseline="central" y="22" initial={{ x: xs[0], opacity: 0 }} animate={{ x: xs, opacity: [0, 1, 1, 1, 0] }} transition={{ duration: 1.6 * n, repeat: Infinity, ease: 'easeInOut', delay: 0.8 }}>{it.icon}</motion.text>
+        </svg>
+      );
+    }
+    case 'fill': {
+      const H = 110; const level = (it.v / 100) * H; const id = `fc${it.s}${Math.round(it.v)}`;
+      return (
+        <div className="flex items-center justify-center gap-4">
+          <svg viewBox="0 0 90 130" className="h-32 md:h-40">
+            <defs><clipPath id={id}><path d="M12 10 H78 L70 120 H20 Z" /></clipPath></defs>
+            <g clipPath={`url(#${id})`}>
+              <motion.rect x="0" width="90" fill={COLORS.blue} initial={{ y: 120, height: 0 }} animate={{ y: 120 - level, height: level }} transition={{ duration: 1.6, delay: 0.3, ease: 'easeOut' }} />
+              <motion.path d="M-10 0 Q 5 -6 20 0 T 50 0 T 80 0 T 110 0 V 12 H -10 Z" fill={COLORS.blue} opacity="0.7" initial={{ y: 120 }} animate={{ y: [120 - level - 4, 120 - level + 2, 120 - level - 4], x: [0, -12, 0] }} transition={{ y: { duration: 2, repeat: Infinity, delay: 1.9 }, x: { duration: 2, repeat: Infinity, delay: 1.9 } }} />
+            </g>
+            <path d="M12 10 H78 L70 120 H20 Z" fill="none" stroke={COLORS.white} strokeWidth="3" strokeLinejoin="round" />
+          </svg>
+          <div><motion.div {...write(1.2)} className="text-4xl md:text-6xl font-bold" style={{ ...text, color: COLORS.yellow }}>{Math.round(it.v)}%</motion.div>{it.l && <div className="text-xl md:text-2xl" style={text}>{it.l}</div>}</div>
+        </div>
+      );
+    }
+    case 'balance': {
+      const ang = it.tip === 'left' ? -12 : it.tip === 'right' ? 12 : 0;
+      return (
+        <svg viewBox="0 0 300 150" className="w-full max-w-sm mx-auto">
+          <motion.path d="M150 140 V60 M120 140 H180" stroke={COLORS.white} strokeWidth="4" strokeLinecap="round" {...draw(0, 0.6)} />
+          <motion.g style={{ transformOrigin: '150px 60px' }} initial={{ rotate: -ang * 2 || 10 }} animate={{ rotate: [(-ang * 2) || 10, ang, ang * 1.2, ang] }} transition={{ duration: 2, delay: 0.5, ease: 'easeOut' }}>
+            <path d="M40 60 H260" stroke={COLORS.yellow} strokeWidth="5" strokeLinecap="round" />
+            {[[40, it.l, COLORS.blue], [260, it.r, COLORS.pink]].map(([x, l, c]) => (
+              <g key={x}><path d={`M${x} 60 L${x - 22} 100 H${x + 22} Z`} fill="none" stroke={c} strokeWidth="3" /><text x={x} y="122" textAnchor="middle" fontSize="19" fill={c} style={{ fontFamily: FONT }}>{l}</text></g>
+            ))}
+          </motion.g>
+          <circle cx="150" cy="60" r="6" fill={COLORS.white} />
+        </svg>
+      );
+    }
+    case 'grow': {
+      const n = Math.max(it.from, it.to, 1);
+      return (
+        <div className="flex flex-col items-center gap-1">
+          <div className="flex items-end justify-center gap-1.5 h-14 md:h-20">
+            {Array.from({ length: n }).map((_, i) => {
+              const early = i < it.from; const lives = i < it.to;
+              return <motion.span key={i} className="text-3xl md:text-5xl" initial={{ scale: 0, opacity: 0 }} animate={{ scale: lives ? 1 : 0.5, opacity: lives ? 1 : 0.25 }} transition={{ type: 'spring', delay: early ? i * 0.1 : 1.2 + (i - it.from) * 0.35 }}>{it.icon}</motion.span>;
+            })}
+          </div>
+          <motion.div {...write(0.4)} className="text-xl md:text-2xl" style={text}>{it.l} {it.from} → {it.to}</motion.div>
+        </div>
+      );
+    }
     default: return null;
   }
 }
@@ -158,7 +247,14 @@ export default function Chalkboard({ items, show, spoken, speaking }) {
         >
           <div className="absolute inset-0 opacity-[0.08]" style={{ background: 'repeating-linear-gradient(115deg, #fff 0 1px, transparent 1px 7px)' }} />
           <div className="relative h-full overflow-hidden pl-[22%] md:pl-[18%] pr-4 md:pr-8 py-4 md:py-6 flex flex-col justify-start gap-3 md:gap-4">
-            {visible.map((it, i) => <Item key={i} it={it} />)}
+            {visible.map((it, i) => {
+              const cur = speaking && i === visible.length - 1 && visible.length > 1; // the item being talked about glows
+              return (
+                <motion.div key={i} animate={{ filter: cur ? ['drop-shadow(0 0 0px rgba(253,230,138,0))', 'drop-shadow(0 0 9px rgba(253,230,138,0.95))', 'drop-shadow(0 0 0px rgba(253,230,138,0))'] : 'drop-shadow(0 0 0px rgba(253,230,138,0))' }} transition={cur ? { duration: 1.8, repeat: Infinity, delay: 1 } : { duration: 0.4 }}>
+                  <Item it={it} />
+                </motion.div>
+              );
+            })}
           </div>
           <div className="absolute bottom-0 inset-x-0 h-3 bg-[#7c5a36]" />
         </motion.div>

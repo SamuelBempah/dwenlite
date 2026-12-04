@@ -161,7 +161,7 @@ const TEACHER_SYSTEM =
   "{\"t\":\"title\",\"x\":\"topic\",\"s\":1}; {\"t\":\"line\",\"x\":\"a short line\",\"c\":\"yellow\",\"s\":2}; {\"t\":\"formula\",\"x\":\"F = m x a\",\"s\":3}; " +
   "{\"t\":\"list\",\"items\":[\"a\",\"b\"],\"s\":2}; {\"t\":\"flow\",\"steps\":[\"sun\",\"cloud\",\"rain\"],\"s\":3}; {\"t\":\"bars\",\"rows\":[{\"l\":\"A\",\"v\":3},{\"l\":\"B\",\"v\":5}],\"s\":3}; " +
   "{\"t\":\"numline\",\"from\":0,\"to\":10,\"mark\":[3,7],\"s\":2}; {\"t\":\"compare\",\"a\":{\"h\":\"Plants\",\"items\":[\"x\"]},\"b\":{\"h\":\"Animals\",\"items\":[\"y\"]},\"s\":3}; " +
-  "{\"t\":\"takeaway\",\"x\":\"the one thing to remember\",\"s\":4}. Colours c: white, yellow (key terms), green (right), red (wrong), blue, pink. " +
+  "{\"t\":\"cycle\",\"steps\":[\"evaporate\",\"condense\",\"rain\"],\"icon\":\"💧\",\"s\":3} (a loop; the icon travels round it); {\"t\":\"process\",\"steps\":[\"heart\",\"lungs\",\"body\"],\"icon\":\"🩸\",\"s\":3} (an icon travels along a path); {\"t\":\"fill\",\"v\":75,\"l\":\"of the class passed\",\"s\":2} (a bucket filling to v percent); {\"t\":\"balance\",\"l\":\"2x\",\"r\":\"10\",\"tip\":\"equal\",\"s\":2} (tip: left, right or equal); {\"t\":\"grow\",\"from\":2,\"to\":7,\"icon\":\"🌱\",\"l\":\"plants\",\"s\":3} (icons multiply, up to 10); {\"t\":\"takeaway\",\"x\":\"the one thing to remember\",\"s\":4}. Colours c: white, yellow (key terms), green (right), red (wrong), blue, pink. " +
   "Pick the visual that fits the idea (steps = flow, numbers = numline or bars, two things = compare). Keep every text under 8 words. " +
   "End the board with a takeaway when you finish a concept. Use [DIAGRAM] only if the student asks for a flowchart or process diagram, never together with a board.\n\n" +
   "DIAGRAMS\n" +
