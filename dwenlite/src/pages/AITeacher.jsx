@@ -134,6 +134,7 @@ const AITeacher = () => {
   const [boardShow, setBoardShow] = useState(false);
   const [boardSpoken, setBoardSpoken] = useState(0); // how many sentences have been spoken so far
   const boardRef = useRef(null);
+  const boardConceptRef = useRef(0); // the concept the writing on the board belongs to
   const hadBoardRef = useRef(false); // a board is already on the wall (so the next one wipes it first)
   const [boardId, setBoardId] = useState(0);     // changes with every new board, so the old one is wiped before the next is written
   const [boardLive, setBoardLive] = useState(false); // true while the board being shown belongs to the reply being spoken
@@ -1662,9 +1663,13 @@ const AITeacher = () => {
   };
 
   useEffect(() => { // the board stays for the whole lesson; it is only taken down when the session ends
-    if (uiStep === 4 || uiStep === 2) { boardRef.current = null; hadBoardRef.current = false; setBoard(null); setBoardShow(false); setBoardLive(false); setBoardId(0); }
+    if (uiStep === 4 || uiStep === 2) { boardRef.current = null; hadBoardRef.current = false; boardConceptRef.current = 0; setBoard(null); setBoardShow(false); setBoardLive(false); setBoardId(0); }
   }, [uiStep]);
-  const showBoard = (b) => { const had = hadBoardRef.current; hadBoardRef.current = true; boardRef.current = b; setBoard(b); if (had) setBoardId((n) => n + 1); setBoardShow(true); setBoardLive(true); };
+  const wipeBoardForConcept = (n) => { // a new concept: the old writing is erased even if no new picture comes
+    if (!hadBoardRef.current || !n || n === boardConceptRef.current) return;
+    boardConceptRef.current = n; setBoard([]); setBoardId((x) => x + 1); setBoardShow(true);
+  };
+  const showBoard = (b) => { boardConceptRef.current = currentConceptRef.current || boardConceptRef.current; const had = hadBoardRef.current; hadBoardRef.current = true; boardRef.current = b; setBoard(b); if (had) setBoardId((n) => n + 1); setBoardShow(true); setBoardLive(true); };
   const generateAIResponse = async (prompt, history) => {
     boardRef.current = null; setBoardLive(false); setBoardSpoken(0); // (the old board stays up until a new one replaces it)
     setIsThinking(true);
@@ -1699,7 +1704,7 @@ const AITeacher = () => {
       if (!boardRef.current) { const b = parseBoard(aiText); if (b) showBoard(b); }
       aiText = aiText.replace(/\[BOARD\][\s\S]*?(\[\/BOARD\]|$)/, '').trim();
       const conceptTag = aiText.match(/\[C:(\d+)\]/);
-      if (conceptTag) setCurrentConcept(parseInt(conceptTag[1], 10));
+      if (conceptTag) { setCurrentConcept(parseInt(conceptTag[1], 10)); if (!boardRef.current) wipeBoardForConcept(parseInt(conceptTag[1], 10)); }
       else {
         const total = countConcepts(studyMaterialRef.current);
         const inferred = total ? inferConcept(aiText, Math.max(currentConceptRef.current, 1), total) : 0;
@@ -1796,7 +1801,7 @@ const AITeacher = () => {
           if (!boardRef.current && raw.includes('[/BOARD]')) { const b = parseBoard(raw); if (b) showBoard(b); }
           if (raw.length < 40) {
             const ct = raw.match(/\[C:(\d+)\]/);
-            if (ct) setCurrentConcept(parseInt(ct[1], 10));
+            if (ct) { setCurrentConcept(parseInt(ct[1], 10)); wipeBoardForConcept(parseInt(ct[1], 10)); }
           }
           flushSentences(false);
         });
