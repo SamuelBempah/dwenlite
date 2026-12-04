@@ -154,6 +154,16 @@ const TEACHER_SYSTEM =
   "socratic = mostly ask guiding questions so the student discovers the answer, tell them only when stuck; simple = plain words, very short, as if explaining to a ten year old.\n" +
   "- level: easy = gentler questions and more hints; exam = hard exam-style questions, expect precise answers.\n" +
   "- language=X: speak and write ONLY in language X for everything the student hears (the tags like [C:n] stay exactly as specified). Keep sentences simple and clear.\n\n" +
+  "CHALKBOARD (every explanation)\n" +
+  "- When you explain or teach a concept, you stand at a chalkboard that draws what you say. After your spoken words, at the very END of the reply, add ONE board: " +
+  "[BOARD]{\"items\":[...]}[/BOARD] (valid JSON on one line, never read aloud, no board for a plain greeting, a short answer or a quiz question). " +
+  "3 to 6 items, each with \"s\": the number of the spoken sentence it goes with (1 = your first sentence), in order. Item types: " +
+  "{\"t\":\"title\",\"x\":\"topic\",\"s\":1}; {\"t\":\"line\",\"x\":\"a short line\",\"c\":\"yellow\",\"s\":2}; {\"t\":\"formula\",\"x\":\"F = m x a\",\"s\":3}; " +
+  "{\"t\":\"list\",\"items\":[\"a\",\"b\"],\"s\":2}; {\"t\":\"flow\",\"steps\":[\"sun\",\"cloud\",\"rain\"],\"s\":3}; {\"t\":\"bars\",\"rows\":[{\"l\":\"A\",\"v\":3},{\"l\":\"B\",\"v\":5}],\"s\":3}; " +
+  "{\"t\":\"numline\",\"from\":0,\"to\":10,\"mark\":[3,7],\"s\":2}; {\"t\":\"compare\",\"a\":{\"h\":\"Plants\",\"items\":[\"x\"]},\"b\":{\"h\":\"Animals\",\"items\":[\"y\"]},\"s\":3}; " +
+  "{\"t\":\"takeaway\",\"x\":\"the one thing to remember\",\"s\":4}. Colours c: white, yellow (key terms), green (right), red (wrong), blue, pink. " +
+  "Pick the visual that fits the idea (steps = flow, numbers = numline or bars, two things = compare). Keep every text under 8 words. " +
+  "End the board with a takeaway when you finish a concept. Use [DIAGRAM] only if the student asks for a flowchart or process diagram, never together with a board.\n\n" +
   "DIAGRAMS\n" +
   "- If a visual would really help, or the student asks to see a diagram, flowchart, process or timeline, add ONE diagram at the very END of your reply, after your spoken words, " +
   "in exactly this form: [DIAGRAM]mermaid code[/DIAGRAM]. Use simple Mermaid flowchart syntax (graph TD, short node labels in square brackets, no special characters, no parentheses, no quotes). " +
@@ -215,7 +225,7 @@ const TASKS = {
   support: { system: SUPPORT_SYSTEM, maxTokens: 400, temperature: 0.5 },
   rewrite: { system: REWRITE_SYSTEM, maxTokens: 250, temperature: 0.4 },
   concepts: { system: CONCEPTS_SYSTEM, maxTokens: 8000, temperature: 0.2 },
-  teacher: { system: TEACHER_SYSTEM, maxTokens: 450, temperature: 0.6 },
+  teacher: { system: TEACHER_SYSTEM, maxTokens: 800, temperature: 0.6 },
   study_chat: { system: STUDY_CHAT_SYSTEM, maxTokens: 8000, temperature: 0.5 },
   recap: { system: RECAP_SYSTEM, maxTokens: 700, temperature: 0.3 },
   note_tools: { system: NOTE_TOOLS_SYSTEM, maxTokens: 8000, temperature: 0.3 },

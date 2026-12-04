@@ -33,6 +33,7 @@ import Loader10 from '../components/loaders/Loader10';
 import Loader11 from '../components/loaders/Loader11';
 import Loader12 from '../components/loaders/Loader12';
 import Loader14 from '../components/loaders/Loader14';
+import Chalkboard, { parseBoard } from '../components/Chalkboard';
 
 const filter = new Filter();
 
@@ -129,6 +130,10 @@ const AITeacher = () => {
   const [showFolderPicker, setShowFolderPicker] = useState(false);
   const userFoldersRef = useRef([]);
   const [diagramCode, setDiagramCode] = useState('');
+  const [board, setBoard] = useState(null);        // the chalkboard items for the current explanation
+  const [boardShow, setBoardShow] = useState(false);
+  const [boardSpoken, setBoardSpoken] = useState(0); // how many sentences have been spoken so far
+  const boardRef = useRef(null);
   const [showRecap, setShowRecap] = useState(false);
   const [recapText, setRecapText] = useState('');
   const [recapLoading, setRecapLoading] = useState(false);
@@ -1590,6 +1595,7 @@ const AITeacher = () => {
           const url = await item.audio;
           if (currentAudioSessionRef.current !== sessionId) break;
           setCurrentCaption(item.text);
+          setBoardSpoken((n) => n + 1);
           await playAudioUrl(url, sessionId);
           URL.revokeObjectURL(url);
         } catch (err) {
@@ -1652,7 +1658,14 @@ const AITeacher = () => {
     }
   };
 
+  useEffect(() => { // the board stays a few seconds after the Teacher stops, then fades and the Teacher grows back
+    if (isSpeaking || !boardShow) return undefined;
+    const t = setTimeout(() => setBoardShow(false), 7000);
+    return () => clearTimeout(t);
+  }, [isSpeaking, boardShow]);
+  const showBoard = (b) => { boardRef.current = b; setBoard(b); setBoardShow(true); };
   const generateAIResponse = async (prompt, history) => {
+    boardRef.current = null; setBoard(null); setBoardShow(false); setBoardSpoken(0);
     setIsThinking(true);
     setEyeEmotion('closed');
     setTimeout(() => {
@@ -1682,6 +1695,8 @@ const AITeacher = () => {
       const diagram = aiText.match(/\[DIAGRAM\]([\s\S]*?)\[\/DIAGRAM\]/);
       if (diagram) setDiagramCode(diagram[1].replace(/```(?:mermaid)?/g, '').trim());
       aiText = aiText.replace(/\[DIAGRAM\][\s\S]*?(\[\/DIAGRAM\]|$)/, '').trim();
+      if (!boardRef.current) { const b = parseBoard(aiText); if (b) showBoard(b); }
+      aiText = aiText.replace(/\[BOARD\][\s\S]*?(\[\/BOARD\]|$)/, '').trim();
       const conceptTag = aiText.match(/\[C:(\d+)\]/);
       if (conceptTag) setCurrentConcept(parseInt(conceptTag[1], 10));
       else {
@@ -1774,9 +1789,10 @@ const AITeacher = () => {
           if (!diagramSeen) {
             // Never speak the diagram: stop feeding the speech buffer once its tag shows up.
             buffer += t;
-            const at = buffer.search(/\[DIAGRAM\]|\[USE_FOLDER:/);
+            const at = buffer.search(/\[DIAGRAM\]|\[BOARD\]|\[USE_FOLDER:/);
             if (at >= 0) { buffer = buffer.slice(0, at); diagramSeen = true; }
           }
+          if (!boardRef.current && raw.includes('[/BOARD]')) { const b = parseBoard(raw); if (b) showBoard(b); }
           if (raw.length < 40) {
             const ct = raw.match(/\[C:(\d+)\]/);
             if (ct) setCurrentConcept(parseInt(ct[1], 10));
@@ -1825,6 +1841,7 @@ const AITeacher = () => {
       const content = response.data.choices?.[0]?.message?.content || response.data.choices?.[0]?.text;
       if (!content) throw new Error('Invalid API response');
       const { aiText, wantsUpload, folderName } = finishReply(content);
+      setBoardSpoken(99);
       stopThinking();
       await speakAndAdvance(aiText);
       if (wantsUpload) setShowUploadDrawer(true);
@@ -2149,7 +2166,13 @@ const AITeacher = () => {
         <div className="relative w-full h-full flex flex-col items-center justify-center">
 
           {/* Avatar Container inside Video Frame */}
-          <div className="relative flex-1 flex items-center justify-center w-full min-h-0">
+          <Chalkboard items={board} show={boardShow} spoken={boardSpoken} speaking={isSpeaking} />
+          <motion.div
+            className="relative z-10 flex-1 flex items-center justify-center w-full min-h-0"
+            style={{ transformOrigin: '2% 96%' }}
+            animate={{ scale: boardShow && board ? 0.3 : 1 }}
+            transition={{ type: 'spring', stiffness: 90, damping: 18 }}
+          >
             {/* Realtime Audio Pulses (For BOTH AI and User) */}
             {((isListening && stepRef.current !== 2 && stepRef.current !== 4) || isSpeaking) && (
               <>
@@ -2309,7 +2332,22 @@ const AITeacher = () => {
                 )}
               </AnimatePresence>
             </motion.div>
-          </div>
+          </motion.div>
+
+          {/* The teacher's pointer stick (only while the chalkboard is up) */}
+          <AnimatePresence>
+            {boardShow && board && (
+              <motion.div
+                key="stick"
+                className="absolute z-20 left-[17%] bottom-[8.5rem] pointer-events-none origin-left"
+                style={{ width: 120, height: 5, borderRadius: 3, background: 'linear-gradient(#d9b27c,#8b5e34)', rotate: -38 }}
+                initial={{ opacity: 0, scaleX: 0 }}
+                animate={isSpeaking ? { opacity: 1, scaleX: 1, rotate: [-38, -30, -42, -34, -38] } : { opacity: 1, scaleX: 1, rotate: -38 }}
+                exit={{ opacity: 0, scaleX: 0 }}
+                transition={isSpeaking ? { duration: 2.4, repeat: Infinity, ease: 'easeInOut' } : { duration: 0.5 }}
+              />
+            )}
+          </AnimatePresence>
 
           {/* Realtime Animated Captions */}
           <div className="w-full max-w-4xl px-6 pb-8 pt-4 text-center z-30 min-h-[5rem] flex flex-col justify-end pointer-events-none shrink-0">
