@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.32.0';
+export const VERSION = '2.32.1';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1529,7 +1529,7 @@ export function createAgent(opts) {
     { name: 'balanced', w: 1280, q: 55, fps: 12, gap: 160, bq: 62, bw: 1280 },
     { name: 'sharp', w: 1600, q: 72, fps: 30, gap: 0, bq: 80, bw: 1920 },
   ];
-  const levelOf = (st, viewersHere) => (st.level != null ? st.level : viewersHere ? 3 : 2);
+  const levelOf = (st, viewersHere) => Math.min(st.level != null ? st.level : viewersHere ? 3 : 2, st.cap != null ? st.cap : 3); // (cap: this computer's own upload speed, found by watching how often it has to skip a picture)
   const viewers = { browser: new Set(), screen: new Set() }; // viewers connected straight to this computer (same computer or home network): no relay, no delay
   let cloudLive = new Set(); // kinds someone is watching through the relay
   const localKeys = new Map(); // one-time keys from the cloud that let the owner's page connect directly
@@ -1579,6 +1579,11 @@ export function createAgent(opts) {
             const metaJson = JSON.stringify({ t: 'meta', meta: st.latest.meta });
             if (metaJson !== st.relayMeta || st.relayGen !== rl.gen) { st.relayMeta = metaJson; rl.ws.send(metaJson); }
             rl.ws.send(Buffer.from(st.latest.image, 'base64')); st.sentRelay = st.latest.n; st.relayGen = rl.gen; st.lastRelay = t0;
+          } else if (rl && rl.viewers > 0 && st.latest && st.latest.n !== st.sentRelay && rl.ws.buffered >= 250000) st.skips = (st.skips || 0) + 1; // the connection from this computer is still busy with the last picture
+          if (rl && rl.viewers > 0 && t0 - (st.capT || 0) > 2500) { // slow upload: step the picture down; recovered: step back up, slowly
+            if ((st.skips || 0) >= 3) { st.cap = Math.max(0, (st.cap != null ? st.cap : 3) - 1); st.capUp = t0; log(`live view: slow upload, picture step ${st.cap}`); }
+            else if (!st.skips && (st.cap != null ? st.cap : 3) < 3 && t0 - (st.capUp || 0) > 12000) { st.cap = (st.cap != null ? st.cap : 3) + 1; st.capUp = t0; }
+            st.skips = 0; st.capT = t0;
           }
           if (!rl && cloudLive.has(kind) && st.latest && st.latest.image.length < 800000 && st.inflight < (kind === 'screen' ? 4 : 3) && Date.now() >= st.hold) {
             const fresh = st.latest.n !== st.sentCloud;
