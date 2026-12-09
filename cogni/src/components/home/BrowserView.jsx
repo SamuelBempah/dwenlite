@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, ArrowLeft, ArrowRight, RotateCw, Lock, Globe, Check } from 'lucide-react';
+import { X, ArrowLeft, ArrowRight, RotateCw, Lock, Globe, Check, MousePointerClick, Keyboard, Signal, WifiOff } from 'lucide-react';
 import toast from 'react-hot-toast';
-import { watchLive } from '../../lib/homeLive';
+import { watchLive, QUALITY_NAMES } from '../../lib/homeLive';
 import { homeCall } from '../../lib/homeClient';
 import { Spinner, Tap } from './motion';
 
@@ -23,6 +23,9 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
   const editingRef = useRef(false); const live = useRef(null); const imgRef = useRef(null); const metaRef = useRef(null); const typeRef = useRef(null);
   const stageRef = useRef(null);
   const drag = useRef(null); const composing = useRef(false);
+  const [control, setControl] = useState(false); // screen only: taps become real clicks and typing goes to the computer
+  const [quality, setQuality] = useState('auto'); const [level, setLevel] = useState(2); const [link, setLink] = useState('ok'); const [ping, setPing] = useState(null);
+  const [lowNote, setLowNote] = useState(''); const lastTap = useRef({ t: 0, x: 0, y: 0 }); const hold = useRef(null);
 
   useEffect(() => {
     const w = watchLive({
@@ -30,6 +33,8 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
       onFrame: (r) => { metaRef.current = r.meta; if (r.meta && r.meta.url) setAddr((a0) => (editingRef.current ? a0 : r.meta.url)); setSlow(false); setErr(''); setFrame({ ...r.meta, image: r.image || '' }); },
       onWaiting: (ms, n) => { if (n >= 2) setSlow(true); },
       onError: (m) => setErr(m),
+      onStatus: (s) => setLink(s),
+      onLevel: (l, auto, why) => { setLevel(l); if (auto && why === 'slow') { setLowNote('Slow connection: picture made smaller so it keeps playing.'); setTimeout(() => setLowNote(''), 4000); } },
     });
     live.current = w;
     // like a real browser: the page uses all the room on this screen (and follows it if it changes)
@@ -55,22 +60,38 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
   useEffect(() => { if (frame && frame.open && frame.editable === false && typeRef.current && document.activeElement === typeRef.current) typeRef.current.blur(); }, [frame]);
 
   const send = (op) => live.current && live.current.input(op);
+  const toUV = (e) => { const r = imgRef.current && imgRef.current.getBoundingClientRect(); if (!r || !r.width) return null; return { u: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), v: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) }; };
   const toPage = (e) => { const m = metaRef.current; const r = imgRef.current && imgRef.current.getBoundingClientRect(); if (!m || !m.w || !r || !r.width) return null; return { x: Math.round(((e.clientX - r.left) / r.width) * m.w), y: Math.round(((e.clientY - r.top) / r.height) * m.h), scale: m.w / r.width }; };
   const resetTyper = () => { const t = typeRef.current; if (t) { t.value = SENT; try { t.setSelectionRange(SENT.length, SENT.length); } catch { /* ignore */ } } };
 
   // one finger or the mouse: a short touch is a click, a drag scrolls the page
-  const down = (e) => { if (isScreen) return; drag.current = { x: e.clientX, y: e.clientY, last: e.clientY, moved: false }; try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ } };
+  const turnControl = () => {
+    if (!control && !sessionStorage.getItem('dw-ctl-ok')) { if (!window.confirm(`Control ${device.name} from here? Your taps become real clicks and what you type goes to that computer.`)) return; try { sessionStorage.setItem('dw-ctl-ok', '1'); } catch { /* ignore */ } }
+    setControl((c) => !c);
+  };
+  const down = (e) => { if (isScreen && !control) return; drag.current = { x: e.clientX, y: e.clientY, last: e.clientY, moved: false, right: false }; if (isScreen) { const dd = drag.current; hold.current = setTimeout(() => { if (drag.current === dd && !dd.moved) dd.right = true; }, 550); } try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ } };
   const move = (e) => {
     const d = drag.current; if (!d) return;
     if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) d.moved = true;
+    if (d.moved) clearTimeout(hold.current);
+    if (isScreen) { if (d.moved) { const dy = Math.round((d.last - e.clientY) * 1.4); if (Math.abs(dy) >= 14) { send({ op: 'wheel', dy }); d.last = e.clientY; } } return; }
     if (d.moved) { const p = toPage(e); const dy = Math.round((d.last - e.clientY) * (p ? p.scale : 1)); if (Math.abs(dy) >= 12) { send({ op: 'scroll', dy }); d.last = e.clientY; } }
   };
   const up = (e) => {
-    const d = drag.current; drag.current = null; if (!d || d.moved) return;
+    const d = drag.current; drag.current = null; clearTimeout(hold.current); if (!d || d.moved) return;
+    if (isScreen) { // a tap clicks, a second quick tap double-clicks, a long press right-clicks
+      const uv = toUV(e); if (!uv) return; const now = Date.now(); const lt = lastTap.current;
+      const dbl = now - lt.t < 380 && Math.hypot(e.clientX - lt.x, e.clientY - lt.y) < 28; const right = d.right;
+      lastTap.current = { t: dbl ? 0 : now, x: e.clientX, y: e.clientY };
+      send({ op: 'ptr', ...uv, button: right ? 'right' : 'left', n: dbl ? 2 : 1 });
+      setPing({ x: e.clientX, y: e.clientY, k: now, right });
+      if (typeRef.current) { resetTyper(); typeRef.current.focus({ preventScroll: true }); }
+      return;
+    }
     const p = toPage(e); if (p) send({ op: 'tap', x: p.x, y: p.y });
     if (typeRef.current) { resetTyper(); typeRef.current.focus({ preventScroll: true }); }
   };
-  const wheel = (e) => { if (isScreen) return; send({ op: 'scroll', dy: Math.round(e.deltaY) }); };
+  const wheel = (e) => { if (isScreen && !control) return; if (isScreen) { send({ op: 'wheel', dy: Math.round(e.deltaY) }); return; } send({ op: 'scroll', dy: Math.round(e.deltaY) }); };
 
   const onKeyDown = (e) => {
     if (e.nativeEvent.isComposing || composing.current) return;
@@ -95,7 +116,11 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
       {isScreen ? (
         <div className="flex items-center gap-2 border-b border-white/10 bg-[#1a1a22] px-3 py-2 text-white">
           <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{device.name}</p><p className="truncate text-[11px] text-slate-400">Screen</p></div>
+          {control && <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold tracking-wide">CONTROL</span>}
           {showing && <span className="flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold tracking-wide"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> LIVE</span>}
+          <Tap onClick={turnControl} aria-label="Control this computer" className={`flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-semibold ${control ? 'bg-emerald-600 text-white' : 'bg-white/10 text-slate-200 hover:bg-white/20'}`}><MousePointerClick size={14} /> {control ? 'Controlling' : 'Control'}</Tap>
+          {control && <Tap onClick={() => { resetTyper(); typeRef.current && typeRef.current.focus(); }} aria-label="Keyboard" className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"><Keyboard size={15} /></Tap>}
+          <Tap onClick={() => { const order = ['auto', 0, 1, 2, 3]; const next = order[(order.indexOf(quality) + 1) % order.length]; setQuality(next); live.current && live.current.setQuality(next); }} aria-label="Picture quality" className="flex h-8 items-center gap-1 rounded-full bg-white/10 px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/20"><Signal size={13} /> {quality === 'auto' ? `Auto · ${QUALITY_NAMES[level]}` : QUALITY_NAMES[quality]}</Tap>
           <button onClick={onClose} aria-label="Close"><X size={22} className="text-slate-300" /></button>
         </div>
       ) : (
@@ -109,6 +134,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
               <input value={editing ? addr : (frame && frame.open ? (frame.url || '') : '')} onFocus={(e) => { editingRef.current = true; setEditing(true); e.target.select(); }} onBlur={() => { editingRef.current = false; setEditing(false); if (frame && frame.url) setAddr(frame.url); }} onChange={(e) => setAddr(e.target.value)} placeholder="Search or type a web address" autoCapitalize="off" autoCorrect="off" spellCheck={false} className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-slate-600" />
             </div>
           </form>
+          <Tap onClick={() => { const order = ['auto', 0, 1, 2, 3]; const next = order[(order.indexOf(quality) + 1) % order.length]; setQuality(next); live.current && live.current.setQuality(next); }} aria-label="Picture quality" className="flex h-8 shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 text-[11px] font-semibold text-slate-200 hover:bg-white/20"><Signal size={12} /> {quality === 'auto' ? 'Auto' : QUALITY_NAMES[quality]}</Tap>
           {onDone && <Tap onClick={onDone} className="flex shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-semibold hover:bg-emerald-500"><Check size={14} /> Done</Tap>}
           <button onClick={onClose} aria-label="Close" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-white/10"><X size={18} className="text-slate-300" /></button>
         </div>
@@ -126,7 +152,18 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
         {err && <p className="max-w-xs p-6 text-center text-sm text-slate-300">{err}</p>}
         {frame && !frame.open && !err && <p className="max-w-xs p-6 text-center text-sm text-slate-300">{isScreen ? (frame.error ? 'The screen could not be shown.' : 'The screen is not available right now.') : 'Nothing is open in the browser right now. Type a web address above, or wait for the assistant to open a page.'}</p>}
         {showing && <img ref={imgRef} src={`data:image/jpeg;base64,${frame.image}`} alt={isScreen ? 'The screen' : 'The browser'} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }} onWheel={wheel} className="h-full w-full select-none object-contain" style={{ touchAction: 'none', cursor: isScreen ? 'default' : 'pointer' }} draggable={false} />}
-        {!isScreen && <textarea ref={typeRef} defaultValue={SENT} onKeyDown={onKeyDown} onInput={onInput} onPaste={onPaste} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={onCompEnd} aria-label="Type into the page" autoCapitalize="off" autoCorrect="off" spellCheck={false} className="pointer-events-none absolute bottom-0 left-0 h-6 w-6 opacity-0" />}
+        {link === 'reconnecting' && <div className="pointer-events-none absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full bg-amber-500/90 px-3 py-1 text-xs font-semibold text-black"><WifiOff size={13} /> Weak signal. Reconnecting...</div>}
+        {lowNote && link !== 'reconnecting' && <div className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-[11px] text-slate-200">{lowNote}</div>}
+        {ping && <span key={ping.k} className="pointer-events-none fixed z-30 h-9 w-9 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full border-2" style={{ left: ping.x, top: ping.y, borderColor: ping.right ? '#f59e0b' : '#34d399' }} />}
+        {(!isScreen || control) && <textarea ref={typeRef} defaultValue={SENT} onKeyDown={onKeyDown} onInput={onInput} onPaste={onPaste} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={onCompEnd} aria-label="Type into the page" autoCapitalize="off" autoCorrect="off" spellCheck={false} className="pointer-events-none absolute bottom-0 left-0 h-6 w-6 opacity-0" />}
       </div>
+      {isScreen && control && (
+        <div className="flex gap-1.5 overflow-x-auto border-t border-white/10 bg-[#1a1a22] px-2 py-1.5 text-xs text-white">
+          {[['Esc', 'escape'], ['Tab', 'tab'], ['Enter', 'enter'], ['⌫', 'backspace'], ['Del', 'delete'], ['←', 'left'], ['↑', 'up'], ['↓', 'down'], ['→', 'right'], ['Ctrl+A', 'ctrl+a'], ['Ctrl+C', 'ctrl+c'], ['Ctrl+V', 'ctrl+v'], ['Ctrl+Z', 'ctrl+z'], ['Ctrl+S', 'ctrl+s'], ['F5', 'f5']].map(([l, k]) => (
+            <Tap key={k} onClick={() => send({ op: 'key', key: k })} className="shrink-0 rounded-lg bg-white/10 px-2.5 py-1.5 font-semibold hover:bg-white/20">{l}</Tap>
+          ))}
+          <span className="ml-1 shrink-0 self-center text-[10px] text-slate-500">Tap = click · tap twice = double-click · hold = right-click · drag = scroll</span>
+        </div>
+      )}
     </div>, document.body);
 }

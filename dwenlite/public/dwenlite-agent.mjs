@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.30.3';
+export const VERSION = '2.31.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -259,7 +259,7 @@ if ([DwenNative]::IsIconic($h)) { [DwenNative]::ShowWindow($h,9) | Out-Null }
 Write-Output $hit.Title
 `;
 // A continuous picture of the screen: one JPEG per line (base64) until the program is stopped.
-const PS_STREAM = `param([int]$MaxW,[int]$Quality)
+const PS_STREAM = `param([int]$MaxW,[int]$Quality,[int]$Fps)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 ${PS_DPI}
@@ -277,14 +277,18 @@ $ep=New-Object System.Drawing.Imaging.EncoderParameters 1
 $ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality),([int64]$Quality)
 $ms=New-Object System.IO.MemoryStream
 $out=[Console]::Out
+$gap=[Math]::Max(4,[int](1000/[Math]::Max(1,$Fps)))
+$sw=[System.Diagnostics.Stopwatch]::new()
 while ($true) {
+  $sw.Restart()
   $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)
   $g2.DrawImage($bmp,0,0,$w,$h)
   $ms.SetLength(0)
   $small.Save($ms,$enc,$ep)
   $out.WriteLine([Convert]::ToBase64String($ms.ToArray()))
   $out.Flush()
-  Start-Sleep -Milliseconds 4
+  $left=$gap-[int]$sw.ElapsedMilliseconds
+  if ($left -gt 0) { Start-Sleep -Milliseconds $left }
 }
 `;
 
@@ -1441,6 +1445,14 @@ export function createAgent(opts) {
   const log = (m) => { const line = `${new Date().toISOString()} ${m}`; console.log(line); try { fs.appendFileSync(logFile, line + '\n'); } catch { /* ignore */ } };
   // ---- live views: while the owner is watching, pictures are sent as fast as they can be, and their taps and typing come back with each reply ----
   const streams = new Map(); // kind -> stream state
+  // picture quality steps for a live view: the owner's page picks one to fit the connection (a weak signal while travelling gets a small, calm picture)
+  const LEVELS = [
+    { name: 'saver', w: 720, q: 32, fps: 3, gap: 1000, bq: 35, bw: 720 },
+    { name: 'low', w: 960, q: 42, fps: 6, gap: 450, bq: 48, bw: 960 },
+    { name: 'balanced', w: 1280, q: 55, fps: 12, gap: 160, bq: 62, bw: 1280 },
+    { name: 'sharp', w: 1600, q: 72, fps: 30, gap: 0, bq: 80, bw: 1920 },
+  ];
+  const levelOf = (st, viewersHere) => (st.level != null ? st.level : viewersHere ? 3 : 2);
   const viewers = { browser: new Set(), screen: new Set() }; // viewers connected straight to this computer (same computer or home network): no relay, no delay
   let cloudLive = new Set(); // kinds someone is watching through the relay
   const localKeys = new Map(); // one-time keys from the cloud that let the owner's page connect directly
@@ -1448,25 +1460,30 @@ export function createAgent(opts) {
   function ensureStream(kind) {
     if (streams.has(kind) || !opts.gui || !wantStream(kind)) return; // viewing the screen or the browser needs the screen permission
     log(`live view started: ${kind}`);
-    const st = { stopped: false, latest: null, seq: 0, sentCloud: 0, sentLocal: 0, lastLocal: 0, lastSend: 0, inflight: 0, hold: 0, cleanup: null, proc: null, hi: viewers[kind].size > 0, born: Date.now() };
+    const st = { stopped: false, latest: null, seq: 0, sentCloud: 0, sentLocal: 0, lastLocal: 0, lastSend: 0, inflight: 0, hold: 0, cleanup: null, proc: null, hi: viewers[kind].size > 0, born: Date.now(), level: null, procLevel: -1, lastLine: '' };
     streams.set(kind, st);
     (async () => {
       let lastInfo = 0; let info = null; let sc = null; let scHi = null;
       const stopAll = () => { st.stopped = true; try { sc && sc(); } catch { /* gone */ } try { st.proc && st.proc.kill(); } catch { /* gone */ } streams.delete(kind); if (kind === 'browser') browser.input({ op: 'resize', w: 1280, h: 900 }).catch(() => {}); };
       st.cleanup = stopAll;
       try {
-        if (kind === 'screen' && IS_WIN) {
+        const startPs = () => { // the Windows screen grabber; started again with new settings when the quality step changes
+          try { st.proc && st.proc.kill(); } catch { /* gone */ }
+          const lv = LEVELS[levelOf(st, viewers[kind].size > 0)]; st.procLevel = levelOf(st, viewers[kind].size > 0);
           const file = psFile('stream', PS_STREAM);
-          st.proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, '-MaxW', st.hi ? '1600' : '1100', '-Quality', st.hi ? '70' : '45'], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
-          let buf = ''; st.proc.stdout.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line.length > 200) { st.latest = { image: line, meta: { open: true }, n: ++st.seq }; } } if (buf.length > 3000000) buf = ''; });
-          st.proc.on('exit', () => { if (!st.stopped) st.latest = { image: '', meta: { open: false }, n: ++st.seq }; });
-        }
+          const proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, '-MaxW', String(lv.w), '-Quality', String(lv.q), '-Fps', String(lv.fps)], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+          st.proc = proc;
+          let buf = ''; proc.stdout.on('data', (d) => { if (st.proc !== proc) return; buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line.length > 200 && line !== st.lastLine) { st.lastLine = line; st.latest = { image: line, meta: { open: true, level: st.procLevel }, n: ++st.seq }; } } if (buf.length > 3000000) buf = ''; }); // (a picture identical to the last one is not sent again)
+          proc.on('exit', () => { if (!st.stopped && st.proc === proc) st.latest = { image: '', meta: { open: false }, n: ++st.seq }; });
+        };
+        if (kind === 'screen' && IS_WIN) startPs();
         while (!st.stopped) {
           const t0 = Date.now();
-          st.hi = viewers[kind].size > 0;
+          st.hi = viewers[kind].size > 0; const want = levelOf(st, st.hi); const lv = LEVELS[want];
+          if (kind === 'screen' && IS_WIN && st.procLevel !== want) startPs();
           if (kind === 'browser') {
-            if (sc && (!browser.isOpen() || scHi !== st.hi)) { try { sc(); } catch { /* gone */ } sc = null; }
-            if (!sc && browser.isOpen()) { try { scHi = st.hi; sc = await browser.screencast((f) => { st.latest = { image: f.data, meta: { open: true, w: Math.round(f.metadata.deviceWidth) || 1280, h: Math.round(f.metadata.deviceHeight) || 900, ...(info || {}) }, n: ++st.seq }; }, st.hi ? { quality: 80, maxWidth: 1920, maxHeight: 1920 } : {}); } catch { sc = null; } }
+            if (sc && (!browser.isOpen() || scHi !== want)) { try { sc(); } catch { /* gone */ } sc = null; }
+            if (!sc && browser.isOpen()) { try { scHi = want; sc = await browser.screencast((f) => { st.latest = { image: f.data, meta: { open: true, w: Math.round(f.metadata.deviceWidth) || 1280, h: Math.round(f.metadata.deviceHeight) || 900, level: want, ...(info || {}) }, n: ++st.seq }; }, { quality: lv.bq, maxWidth: lv.bw, maxHeight: lv.bw }); } catch { sc = null; } }
             if (!browser.isOpen()) { if (!st.latest || st.latest.meta.open) st.latest = { image: '', meta: { open: false }, n: ++st.seq }; }
             else if (t0 - lastInfo > 500) { lastInfo = t0; const i = await browser.pageInfo(); if (i) { info = { url: String(i.url).slice(0, 300), title: String(i.title).slice(0, 120), editable: !!i.editable }; if (st.latest && st.latest.meta.open) st.latest.meta = { ...st.latest.meta, ...info }; } }
           } else if (kind === 'screen' && !IS_WIN) {
@@ -1479,18 +1496,52 @@ export function createAgent(opts) {
             for (const r of viewers[kind]) { if (!r.writableNeedDrain) { try { r.write(payload); } catch { viewers[kind].delete(r); } } }
           }
           // through the relay (a phone away from home): the newest picture, with a couple in flight at once
-          if (cloudLive.has(kind) && st.latest && st.latest.image.length < 800000 && st.inflight < (kind === 'screen' ? 4 : 3) && Date.now() >= st.hold && (st.latest.n !== st.sentCloud || t0 - st.lastSend > 2000)) {
-            st.sentCloud = st.latest.n; st.lastSend = t0; st.inflight++;
-            api('agent_frame', { kind, image: st.latest.image, meta: st.latest.meta }).then(async (r) => {
-              if (!r || r.live === false) { cloudLive.delete(kind); return; }
-              if (kind === 'browser' && Array.isArray(r.ops)) for (const o of r.ops) { try { await browser.input(o); } catch (e) { log('live input failed: ' + clip(e.message, 120)); } }
-            }).catch((e) => { if (e.fatal) stopAll(); else st.hold = Date.now() + 500; }).finally(() => { st.inflight--; });
+          if (cloudLive.has(kind) && st.latest && st.latest.image.length < 800000 && st.inflight < (kind === 'screen' ? 4 : 3) && Date.now() >= st.hold) {
+            const fresh = st.latest.n !== st.sentCloud;
+            if (fresh ? t0 - st.lastSend >= (st.hi ? 0 : lv.gap) : t0 - st.lastSend > 400) { // a new picture, or (when nothing changed) a tiny check-in so the owner's taps and typing are picked up quickly
+              const same = !fresh && t0 - (st.lastFull || 0) < 10000;
+              st.sentCloud = st.latest.n; st.lastSend = t0; if (!same) st.lastFull = t0; st.inflight++;
+              api('agent_frame', same ? { kind, same: true } : { kind, image: st.latest.image, meta: st.latest.meta }).then(async (r) => {
+                if (!r || r.live === false) { cloudLive.delete(kind); return; }
+                if (Array.isArray(r.ops)) await liveOps(kind, r.ops);
+              }).catch((e) => { if (e.fatal) stopAll(); else st.hold = Date.now() + 500; }).finally(() => { st.inflight--; });
+            }
           }
           if (Date.now() - st.born > 4000 && !wantStream(kind)) { stopAll(); return; }
-          const spent = Date.now() - t0; await sleep(Math.max(3, (kind === 'screen' && !IS_WIN ? 100 : 8) - spent)); // up to 120 pictures a second; in practice the screen capture and the connection set the pace
+          const spent = Date.now() - t0; await sleep(Math.max(3, (kind === 'screen' && !IS_WIN ? Math.max(100, Math.round(1000 / lv.fps)) : 8) - spent)); // up to 120 pictures a second; in practice the screen capture and the connection set the pace
         }
       } catch (e) { log('live view stopped: ' + clip(e.message, 160)); stopAll(); }
     })();
+  }
+  // ---- what the owner does in a live view: on the browser it goes to the browser; on the screen it is real mouse and keyboard on this computer ----
+  const ctl = { chain: Promise.resolve(), dims: null, at: 0 };
+  async function screenDims() { // the real screen size, found with one quick (unread) screenshot and remembered for a minute
+    if (ctl.dims && Date.now() - ctl.at < 60000) return ctl.dims;
+    const keep = lastShot; try { await actions.screenshot({ look: 'live', novision: true }); const d = lastShot ? { w: lastShot.screenW, h: lastShot.screenH } : null; if (d) { ctl.dims = d; ctl.at = Date.now(); } return ctl.dims; } finally { lastShot = keep; }
+  }
+  async function doScreenInput(o) {
+    if (!opts.gui || state.locked) return; // needs the screen and keyboard permission, and an unlocked screen
+    const op = String(o.op);
+    if (op === 'ptr') {
+      const d = await screenDims(); if (!d) return;
+      const keep = lastShot; lastShot = { shotW: d.w, shotH: d.h, screenW: d.w, screenH: d.h, offX: 0, offY: 0 };
+      try { await actions.click({ x: Math.round(Math.max(0, Math.min(1, Number(o.u) || 0)) * (d.w - 1)), y: Math.round(Math.max(0, Math.min(1, Number(o.v) || 0)) * (d.h - 1)), button: o.button === 'right' ? 'right' : 'left', double: Number(o.n) === 2 }); } finally { lastShot = keep; }
+    } else if (op === 'wheel') {
+      const dy = Number(o.dy) || 0; if (!dy) return;
+      await actions.scroll({ direction: dy > 0 ? 'down' : 'up', amount: Math.max(1, Math.min(30, Math.round(Math.abs(dy) / 70))) });
+    } else if (op === 'text') await actions.type_text({ text: String(o.text || '').slice(0, 2000) });
+    else if (op === 'key') await actions.press_key({ keys: String(o.key || 'enter') });
+  }
+  function screenInput(o) { ctl.chain = ctl.chain.then(() => doScreenInput(o)).catch((e) => log('remote control: ' + clip(e.message, 140))); return ctl.chain; }
+  async function liveOps(kind, ops) {
+    const list = []; // wheel turns that arrive together are added up
+    for (const o of ops) { const last = list[list.length - 1]; if (o && o.op === 'wheel' && last && last.op === 'wheel') last.dy = (Number(last.dy) || 0) + (Number(o.dy) || 0); else if (o) list.push({ ...o }); }
+    for (const o of list) {
+      try {
+        if (o.op === 'quality') { const st = streams.get(kind); if (st) st.level = Math.max(0, Math.min(LEVELS.length - 1, Math.round(Number(o.level)))); continue; }
+        if (kind === 'screen') screenInput(o); else await browser.input(o);
+      } catch (e) { log('live input failed: ' + clip(e.message, 120)); }
+    }
   }
   // the direct door: the owner's page talks to this computer without going through the internet
   const LOCAL_PORTS = [47821, 47822, 47823, 47824, 47825];
@@ -1519,7 +1570,7 @@ export function createAgent(opts) {
       }
       if (req.method === 'POST' && u.pathname === '/input') {
         let b = ''; req.on('data', (c) => { b += c; if (b.length > 20000) req.destroy(); });
-        req.on('end', async () => { try { const op = JSON.parse(b || '{}'); if (!['tap', 'text', 'key', 'scroll', 'back', 'forward', 'reload', 'go', 'resize'].includes(op.op)) return json(400, { error: 'No.' }); await browser.input(op); json(200, { ok: true }); } catch (e) { json(500, { error: String(e.message).slice(0, 120) }); } });
+        req.on('end', async () => { try { const op = JSON.parse(b || '{}'); const kind = u.searchParams.get('kind') === 'screen' ? 'screen' : 'browser'; if (!['tap', 'text', 'key', 'scroll', 'back', 'forward', 'reload', 'go', 'resize', 'ptr', 'wheel', 'quality'].includes(op.op)) return json(400, { error: 'No.' }); await liveOps(kind, [op]); json(200, { ok: true }); } catch (e) { json(500, { error: String(e.message).slice(0, 120) }); } });
         return;
       }
       json(404, { error: 'No.' });

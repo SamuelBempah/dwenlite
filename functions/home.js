@@ -1334,8 +1334,11 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
       case "clipboard": { if (a.action === "read") return { action: "read" }; return a.action === "write" && typeof a.text === "string" && a.text && a.text.length <= 100000 ? { action: "write", text: a.text } : null; }
       case "browser_view": {
         const op = String(a.op || "frame");
-        if (!["frame", "tap", "text", "key", "scroll", "back", "forward", "reload", "go", "resize"].includes(op)) return null;
+        if (!["frame", "tap", "text", "key", "scroll", "back", "forward", "reload", "go", "resize", "ptr", "wheel", "quality"].includes(op)) return null;
         const o = { op };
+        if (op === "ptr") { const u = Number(a.u), v = Number(a.v); if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return null; o.u = Math.round(u * 10000) / 10000; o.v = Math.round(v * 10000) / 10000; o.button = a.button === "right" ? "right" : "left"; o.n = Number(a.n) === 2 ? 2 : 1; }
+        if (op === "wheel") { const dy = Number(a.dy); if (!isFinite(dy) || !dy) return null; o.dy = Math.max(-3000, Math.min(3000, Math.round(dy))); }
+        if (op === "quality") { const l = Number(a.level); if (!(l >= 0 && l <= 3)) return null; o.level = Math.round(l); }
         if (op === "tap") { if (!num(a.x, 0, 20000) || !num(a.y, 0, 20000)) return null; o.x = a.x; o.y = a.y; }
         if (op === "text") { if (typeof a.text !== "string" || !a.text) return null; o.text = clip(a.text, 2000); }
         if (op === "key") { if (typeof a.key !== "string" || !/^[\w+]{1,30}$/.test(a.key)) return null; o.key = a.key; }
@@ -1552,16 +1555,18 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
                 if (kind) Promise.all(Array.from({ length: RING }, (_, i) => db.collection("homeFrames").doc(`${ref.id}_${kind}_${i}`).delete().catch(() => {}))).catch(() => {});
                 return res.status(200).json({ live: false });
               }
-              const image = typeof body.image === "string" && body.image.length <= 900000 ? body.image : "";
-              const m = body.meta && typeof body.meta === "object" ? body.meta : {};
-              const meta = { open: !!m.open, editable: !!m.editable, w: Number(m.w) || 0, h: Number(m.h) || 0, url: clip(m.url, 300), title: clip(m.title, 120), error: clip(m.error, 200) };
-              const seq = Date.now(); const mk = `${ref.id}_${kind}`; const prev = liveMem.get(mk);
-              liveMem.set(mk, { seq, image, meta, saved: prev && seq - prev.saved < 120 ? prev.saved : seq });
-              if (!prev || seq - prev.saved >= 120) await db.collection("homeFrames").doc(`${mk}_${Math.floor(seq / 120) % RING}`).set({ ownerUid: snap.data().ownerUid, seq, image, meta }); // the shared copy is kept at a calmer pace than the fast one
+              if (!body.same) { // (a "same picture" call only collects what the owner did; the picture already on file stays)
+                const image = typeof body.image === "string" && body.image.length <= 900000 ? body.image : "";
+                const m = body.meta && typeof body.meta === "object" ? body.meta : {};
+                const meta = { open: !!m.open, level: Number.isInteger(m.level) ? m.level : null, editable: !!m.editable, w: Number(m.w) || 0, h: Number(m.h) || 0, url: clip(m.url, 300), title: clip(m.title, 120), error: clip(m.error, 200) };
+                const seq = Date.now(); const mk = `${ref.id}_${kind}`; const prev = liveMem.get(mk);
+                liveMem.set(mk, { seq, image, meta, saved: prev && seq - prev.saved < 120 ? prev.saved : seq });
+                if (!prev || seq - prev.saved >= 120) await db.collection("homeFrames").doc(`${mk}_${Math.floor(seq / 120) % RING}`).set({ ownerUid: snap.data().ownerUid, seq, image, meta }); // the shared copy is kept at a calmer pace than the fast one
+              }
               let ops = [];
-              if (kind === "browser") {
+              {
                 const iq = await db.collection("homeInputs").where("deviceId", "==", ref.id).get();
-                const rows = iq.docs.map((d) => ({ ref: d.ref, ...d.data() })).sort((a, b) => a.at - b.at).slice(0, 20);
+                const rows = iq.docs.map((d) => ({ ref: d.ref, ...d.data() })).filter((r) => (r.kind || "browser") === kind).sort((a, b) => a.at - b.at).slice(0, 30);
                 ops = rows.map((r) => r.op); await Promise.all(rows.map((r) => r.ref.delete().catch(() => {}))); // taken, and what was typed is not kept
               }
               return res.status(200).json({ live: true, ops });
@@ -2103,7 +2108,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
           if (action === "live_input") {
             const dev = await liveOwner(uid, body.deviceId); if (!dev) return res.status(404).json({ error: "No such computer." });
             const op = validateJob("browser_view", body.op); if (!op || op.op === "frame") return res.status(400).json({ error: "That input is not valid." });
-            await db.collection("homeInputs").doc().set({ ownerUid: uid, deviceId: dev.id, op, at: Date.now() });
+            await db.collection("homeInputs").doc().set({ ownerUid: uid, deviceId: dev.id, kind: body.kind === "screen" ? "screen" : "browser", op, at: Date.now() });
             return res.status(200).json({ ok: true });
           }
           if (action === "approval_answer") {
