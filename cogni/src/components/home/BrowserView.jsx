@@ -25,15 +25,17 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
   const drag = useRef(null); const composing = useRef(false);
   const [control, setControl] = useState(false); // screen only: taps become real clicks and typing goes to the computer
   const [quality, setQuality] = useState('auto'); const [level, setLevel] = useState(2); const [link, setLink] = useState('ok'); const [ping, setPing] = useState(null);
+  const [diag, setDiag] = useState(''); const framesRef = useRef(0); const rttRef = useRef(null); const last = useRef({ t: Date.now(), n: 0 });
   const [lowNote, setLowNote] = useState(''); const lastTap = useRef({ t: 0, x: 0, y: 0 }); const hold = useRef(null);
 
   useEffect(() => {
     const w = watchLive({
       deviceId: device.id, kind,
-      onFrame: (r) => { metaRef.current = r.meta; if (r.meta && r.meta.url) setAddr((a0) => (editingRef.current ? a0 : r.meta.url)); setSlow(false); setErr(''); setFrame({ ...r.meta, image: r.image || '', src: r.src || '' }); },
+      onFrame: (r) => { framesRef.current++; metaRef.current = r.meta; if (r.meta && r.meta.url) setAddr((a0) => (editingRef.current ? a0 : r.meta.url)); setSlow(false); setErr(''); setFrame({ ...r.meta, image: r.image || '', src: r.src || '' }); },
       onWaiting: (ms, n) => { if (n >= 2) setSlow(true); },
       onError: (m) => setErr(m),
       onStatus: (s) => setLink(s),
+      onRtt: (ms) => { rttRef.current = ms; },
       onLevel: (l, auto, why) => { setLevel(l); if (auto && why === 'slow') { setLowNote('Slow connection: picture made smaller so it keeps playing.'); setTimeout(() => setLowNote(''), 4000); } },
     });
     live.current = w;
@@ -42,7 +44,12 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
     const fit = () => { const r = stageRef.current && stageRef.current.getBoundingClientRect(); if (!isScreen && r && r.width > 100 && r.height > 100) w.input({ op: 'resize', w: Math.round(r.width), h: Math.round(r.height) }); };
     fit(); const onResize = () => { clearTimeout(t); t = setTimeout(fit, 350); };
     window.addEventListener('resize', onResize);
-    return () => { clearTimeout(t); window.removeEventListener('resize', onResize); w.stop(); };
+    const dt = setInterval(() => { // what route the picture takes, how many pictures a second, and how long a tap takes to get there and back
+      const now = Date.now(); const n = framesRef.current; const fps = Math.round(((n - last.current.n) * 1000) / Math.max(1, now - last.current.t)); last.current = { t: now, n };
+      const m = live.current && live.current.mode; const route = m === 'direct' ? 'Direct' : m === 'ws' ? 'Relay' : m === 'relay' ? 'Cloud (slow route)' : 'Connecting';
+      setDiag(`${route} · ${fps} fps${rttRef.current != null ? ` · ${rttRef.current} ms` : ''}`);
+    }, 1000);
+    return () => { clearTimeout(t); clearInterval(dt); window.removeEventListener('resize', onResize); w.stop(); };
   }, [device.id, kind]);
 
   // if no picture arrives, find out why (an old helper is by far the most common reason)
@@ -115,7 +122,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
     <div className="fixed inset-0 z-[120] flex flex-col bg-black" role="dialog" aria-label={isScreen ? 'Screen' : 'Browser'}>
       {isScreen ? (
         <div className="flex items-center gap-2 border-b border-white/10 bg-[#1a1a22] px-3 py-2 text-white">
-          <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{device.name}</p><p className="truncate text-[11px] text-slate-400">Screen</p></div>
+          <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{device.name}</p><p className="truncate text-[11px] text-slate-400">Screen{diag ? ` · ${diag}` : ''}</p></div>
           {control && <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold tracking-wide">CONTROL</span>}
           {showing && <span className="flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold tracking-wide"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> LIVE</span>}
           <Tap onClick={turnControl} aria-label="Control this computer" className={`flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-semibold ${control ? 'bg-emerald-600 text-white' : 'bg-white/10 text-slate-200 hover:bg-white/20'}`}><MousePointerClick size={14} /> {control ? 'Controlling' : 'Control'}</Tap>

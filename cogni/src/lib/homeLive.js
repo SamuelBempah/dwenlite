@@ -83,7 +83,7 @@ function wsRelay({ deviceId, kind, onFrame, onError, onStatus, onStats, relay })
     if (!alive) return;
     let sock; try { sock = new WebSocket(`${rel.url.replace(/^http/, 'ws')}/ws?ticket=${encodeURIComponent(rel.ticket)}`); } catch { resolveReady(false); return; }
     sock.binaryType = 'blob'; ws = sock; let opened = false;
-    sock.onopen = () => { opened = true; ever = true; fails = 0; onStatus && onStatus('ok'); resolveReady(true); };
+    sock.onopen = () => { opened = true; ever = true; fails = 0; onStatus && onStatus('ok'); }; // (it counts as working once the first picture arrives: an older helper that is not on the relay sends none, and then the other route is used)
     sock.onmessage = (e) => {
       if (typeof e.data === 'string') {
         let m; try { m = JSON.parse(e.data); } catch { return; }
@@ -91,7 +91,7 @@ function wsRelay({ deviceId, kind, onFrame, onError, onStatus, onStats, relay })
         else if (m.t === 'stats') onStats && onStats(m);
         else if (m.t === 'pong') onStats && onStats({ t: 'rtt', ms: Date.now() - m.ts });
         else if (m.t === 'helper') onStatus && onStatus(m.on ? 'ok' : 'waiting');
-      } else { next = e.data; pump(); }
+      } else { resolveReady(true); next = e.data; pump(); }
     };
     sock.onclose = async () => {
       if (!alive) return; if (ws === sock) ws = null;
@@ -106,7 +106,7 @@ function wsRelay({ deviceId, kind, onFrame, onError, onStatus, onStats, relay })
     sock.onerror = () => { if (!opened && !ever) resolveReady(false); };
   };
   open();
-  setTimeout(() => resolveReady(false), 6000); // no answer in six seconds: use the other route
+  setTimeout(() => resolveReady(false), 8000); // no picture in eight seconds: use the other route
   ka = setInterval(async () => { try { const r = await homeCall('live_start', { deviceId, kind, ws: true }); if (r && r.relay) rel = r.relay; } catch { /* next time */ } }, 15000);
   pingT = setInterval(() => { try { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'ping', ts: Date.now() })); } catch { /* ignore */ } }, 3000);
   return handle;
