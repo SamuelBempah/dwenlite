@@ -672,6 +672,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
   }
   // ---- live views: the computer sends pictures as fast as it can, and this relays them to the phone with almost no delay ----
   const LIVE_KINDS = ["browser", "screen"]; const RING = 3;
+  const inputWake = new Map(); // computer id -> check-ins waiting for something the owner does
   const liveMem = new Map(); // newest picture per stream, held in memory so a viewer on the same server instance gets it at once
   async function liveFrames(deviceId, kind) { const docs = await Promise.all(Array.from({ length: RING }, (_, i) => db.collection("homeFrames").doc(`${deviceId}_${kind}_${i}`).get())); return docs.filter((d) => d.exists).map((d) => d.data()); }
   async function liveOwner(uid, deviceId) { const d = await db.collection("homeDevices").doc(String(deviceId || "x")).get(); return d.exists && d.data().ownerUid === uid ? d : null; }
@@ -1564,11 +1565,14 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
                 if (!prev || seq - prev.saved >= 120) await db.collection("homeFrames").doc(`${mk}_${Math.floor(seq / 120) % RING}`).set({ ownerUid: snap.data().ownerUid, seq, image, meta }); // the shared copy is kept at a calmer pace than the fast one
               }
               let ops = [];
-              {
+              const takeOps = async () => {
                 const iq = await db.collection("homeInputs").where("deviceId", "==", ref.id).get();
                 const rows = iq.docs.map((d) => ({ ref: d.ref, ...d.data() })).filter((r) => (r.kind || "browser") === kind).sort((a, b) => a.at - b.at).slice(0, 30);
-                ops = rows.map((r) => r.op); await Promise.all(rows.map((r) => r.ref.delete().catch(() => {}))); // taken, and what was typed is not kept
-              }
+                if (rows.length) { ops = rows.map((r) => r.op); await Promise.all(rows.map((r) => r.ref.delete().catch(() => {}))); } // taken, and what was typed is not kept
+              };
+              await takeOps();
+              // a check-in with nothing new waits a moment for the owner's next tap or key, so it reaches the computer at once instead of at the next check-in
+              for (let i = 0; body.same && !ops.length && i < 3; i++) { await new Promise((r) => { const w = inputWake.get(ref.id) || new Set(); inputWake.set(ref.id, w); const t = setTimeout(() => { w.delete(r); r(); }, 500); w.add(() => { clearTimeout(t); r(); }); }); await takeOps(); }
               return res.status(200).json({ live: true, ops });
             }
             if (action === "agent_watch_result") { // the computer saw what it was waiting for (or gave up)
@@ -2109,6 +2113,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             const dev = await liveOwner(uid, body.deviceId); if (!dev) return res.status(404).json({ error: "No such computer." });
             const op = validateJob("browser_view", body.op); if (!op || op.op === "frame") return res.status(400).json({ error: "That input is not valid." });
             await db.collection("homeInputs").doc().set({ ownerUid: uid, deviceId: dev.id, kind: body.kind === "screen" ? "screen" : "browser", op, at: Date.now() });
+            { const w = inputWake.get(dev.id); if (w) { inputWake.delete(dev.id); for (const f of w) f(); } }
             return res.status(200).json({ ok: true });
           }
           if (action === "approval_answer") {

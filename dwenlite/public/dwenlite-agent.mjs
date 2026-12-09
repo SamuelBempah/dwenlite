@@ -22,7 +22,7 @@ import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 
-export const VERSION = '2.31.0';
+export const VERSION = '2.31.1';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -385,6 +385,30 @@ ${PS_DPI}
 Start-Sleep -Milliseconds 80
 if ($Button -eq 'right') { $d=0x0008; $u=0x0010 } else { $d=0x0002; $u=0x0004 }
 for ($i=0; $i -lt $Count; $i++) { [DwenNative]::mouse_event($d,0,0,0,[UIntPtr]::Zero); [DwenNative]::mouse_event($u,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 70 }
+`;
+// One PowerShell that stays running for remote control from the owner's phone: a click or a key press is a line of text to it, instead of starting a new PowerShell every time (which took most of a second)
+const PS_INPUT = `${PS_DPI}
+Add-Type -AssemblyName System.Windows.Forms
+$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+[Console]::Out.WriteLine("D $($b.Width) $($b.Height)"); [Console]::Out.Flush()
+while ($true) {
+  $line=[Console]::In.ReadLine()
+  if ($line -eq $null) { break }
+  $p=$line.Split(' ')
+  try {
+    if ($p[0] -eq 'C') {
+      [DwenNative]::SetCursorPos([int]$p[1],[int]$p[2]) | Out-Null
+      Start-Sleep -Milliseconds 25
+      if ($p[3] -eq 'right') { $d=0x0008; $u=0x0010 } else { $d=0x0002; $u=0x0004 }
+      for ($i=0; $i -lt [int]$p[4]; $i++) { [DwenNative]::mouse_event($d,0,0,0,[UIntPtr]::Zero); [DwenNative]::mouse_event($u,0,0,0,[UIntPtr]::Zero); if ($i -lt [int]$p[4]-1) { Start-Sleep -Milliseconds 40 } }
+    } elseif ($p[0] -eq 'W') {
+      $a=[BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$p[1]),0)
+      [DwenNative]::mouse_event(0x0800,0,0,$a,[UIntPtr]::Zero)
+    } elseif ($p[0] -eq 'K') {
+      [System.Windows.Forms.SendKeys]::SendWait([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p[1])))
+    }
+  } catch {}
+}
 `;
 const PS_SCROLL = `param([int]$Amount)
 ${PS_DPI}
@@ -1498,13 +1522,13 @@ export function createAgent(opts) {
           // through the relay (a phone away from home): the newest picture, with a couple in flight at once
           if (cloudLive.has(kind) && st.latest && st.latest.image.length < 800000 && st.inflight < (kind === 'screen' ? 4 : 3) && Date.now() >= st.hold) {
             const fresh = st.latest.n !== st.sentCloud;
-            if (fresh ? t0 - st.lastSend >= (st.hi ? 0 : lv.gap) : t0 - st.lastSend > 400) { // a new picture, or (when nothing changed) a tiny check-in so the owner's taps and typing are picked up quickly
+            if (fresh ? t0 - st.lastSend >= (st.hi ? 0 : lv.gap) : (!st.sameBusy && t0 - st.lastSend > 60)) { // a new picture, or (when nothing changed) a tiny check-in so the owner's taps and typing are picked up quickly
               const same = !fresh && t0 - (st.lastFull || 0) < 10000;
-              st.sentCloud = st.latest.n; st.lastSend = t0; if (!same) st.lastFull = t0; st.inflight++;
+              st.sentCloud = st.latest.n; st.lastSend = t0; if (!same) st.lastFull = t0; st.inflight++; if (same) st.sameBusy = true;
               api('agent_frame', same ? { kind, same: true } : { kind, image: st.latest.image, meta: st.latest.meta }).then(async (r) => {
                 if (!r || r.live === false) { cloudLive.delete(kind); return; }
                 if (Array.isArray(r.ops)) await liveOps(kind, r.ops);
-              }).catch((e) => { if (e.fatal) stopAll(); else st.hold = Date.now() + 500; }).finally(() => { st.inflight--; });
+              }).catch((e) => { if (e.fatal) stopAll(); else st.hold = Date.now() + 500; }).finally(() => { st.inflight--; if (same) st.sameBusy = false; });
             }
           }
           if (Date.now() - st.born > 4000 && !wantStream(kind)) { stopAll(); return; }
@@ -1515,13 +1539,40 @@ export function createAgent(opts) {
   }
   // ---- what the owner does in a live view: on the browser it goes to the browser; on the screen it is real mouse and keyboard on this computer ----
   const ctl = { chain: Promise.resolve(), dims: null, at: 0 };
+  const wi = { proc: null, ready: null, dims: null, idle: null };
+  function winInput() { // the always-running input helper (Windows)
+    if (wi.proc && wi.ready) return wi.ready;
+    const proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psFile('input', PS_INPUT)], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    wi.proc = proc; proc.stdin.on('error', () => {});
+    wi.ready = new Promise((resolve) => {
+      let buf = ''; const t = setTimeout(() => resolve(false), 9000);
+      proc.stdout.on('data', (d) => { buf += d; const m = /D (\d+) (\d+)/.exec(buf); if (m) { wi.dims = { w: Number(m[1]), h: Number(m[2]) }; clearTimeout(t); buf = ''; resolve(true); } });
+      proc.on('exit', () => { clearTimeout(t); if (wi.proc === proc) { wi.proc = null; wi.ready = null; } resolve(false); });
+      proc.on('error', () => { clearTimeout(t); if (wi.proc === proc) { wi.proc = null; wi.ready = null; } resolve(false); });
+    });
+    return wi.ready;
+  }
+  async function winSend(line) {
+    if (!(await winInput()) || !wi.proc) throw new Error('the input helper did not start');
+    wi.proc.stdin.write(line + '\n');
+    clearTimeout(wi.idle); wi.idle = setTimeout(() => { try { wi.proc && wi.proc.kill(); } catch { /* gone */ } }, 300000); // not needed for five minutes: closed
+  }
   async function screenDims() { // the real screen size, found with one quick (unread) screenshot and remembered for a minute
+    if (IS_WIN && await winInput().catch(() => false) && wi.dims) return wi.dims;
     if (ctl.dims && Date.now() - ctl.at < 60000) return ctl.dims;
     const keep = lastShot; try { await actions.screenshot({ look: 'live', novision: true }); const d = lastShot ? { w: lastShot.screenW, h: lastShot.screenH } : null; if (d) { ctl.dims = d; ctl.at = Date.now(); } return ctl.dims; } finally { lastShot = keep; }
   }
   async function doScreenInput(o) {
     if (!opts.gui || state.locked) return; // needs the screen and keyboard permission, and an unlocked screen
     const op = String(o.op);
+    if (IS_WIN) { // fast path: one line to the always-running helper
+      try {
+        if (op === 'ptr') { const d = await screenDims(); if (!d) return; await winSend(`C ${Math.round(Math.max(0, Math.min(1, Number(o.u) || 0)) * (d.w - 1))} ${Math.round(Math.max(0, Math.min(1, Number(o.v) || 0)) * (d.h - 1))} ${o.button === 'right' ? 'right' : 'left'} ${Number(o.n) === 2 ? 2 : 1}`); return; }
+        if (op === 'wheel') { const dy = Number(o.dy) || 0; if (!dy) return; await winSend(`W ${(dy > 0 ? -1 : 1) * 120 * Math.max(1, Math.min(30, Math.round(Math.abs(dy) / 70)))}`); return; }
+        if (op === 'text') { await winSend('K ' + Buffer.from(String(o.text || '').slice(0, 2000).split(/\r?\n/).map((part) => part.replace(/[+^%~(){}[\]]/g, (c) => `{${c}}`)).join('{ENTER}'), 'utf8').toString('base64')); return; }
+        if (op === 'key') { await winSend('K ' + Buffer.from(toSendKeys(String(o.key || 'enter')), 'utf8').toString('base64')); return; }
+      } catch (e) { log('remote control (fast path): ' + clip(e.message, 100)); }
+    }
     if (op === 'ptr') {
       const d = await screenDims(); if (!d) return;
       const keep = lastShot; lastShot = { shotW: d.w, shotH: d.h, screenW: d.w, screenH: d.h, offX: 0, offY: 0 };
