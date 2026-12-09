@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.32.1';
+export const VERSION = '2.33.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -884,6 +884,28 @@ export function createBrowser({ root, api, log, see }) {
   return { run, close: closeAll, screencast, isOpen, pageInfo, input };
 }
 
+// ----------------------------------------------------------------------------- the voice page the helper opens (hidden) to play the owner's voice and send this computer's microphone
+/*AUDIO_CORE_START*/
+const AUDIO_CORE = "// Two-way voice between the owner's phone and a computer, through the relay. The same code runs on both ends (on the computer inside a small hidden page).\n// Voice is cut into 20 ms pieces and sent as Opus (about 3 KB a second) when both ends can, otherwise as plain 16-bit sound (32 KB a second).\n// First byte of every piece: 0 = plain sound, 1 = Opus. Nothing is recorded or kept anywhere; pieces that cannot be sent in time are dropped, never queued.\nfunction createAudioLink(o) {\n  const RATE = 16000; const FRAME = 320;\n  const opusHere = typeof AudioEncoder !== 'undefined' && typeof AudioDecoder !== 'undefined' && o.opus !== false;\n  let ws = null; let alive = true; let fails = 0; let ctx = null; let nextT = 0; let enc = null; let dec = null; let mic = null; let peerOpus = false; let tsOut = 0; let tsIn = 0; let speakerOn = true; let peerHere = false;\n  const emit = (s, x) => { try { o.onState && o.onState(s, x); } catch { /* ignore */ } };\n  const level = (kind, f32) => { let sum = 0; for (let i = 0; i < f32.length; i++) sum += f32[i] * f32[i]; try { o.onLevel && o.onLevel(kind, Math.min(1, Math.sqrt(sum / f32.length) * 4)); } catch { /* ignore */ } };\n  const useOpus = () => opusHere && peerOpus;\n  const ensureCtx = () => { if (!ctx) { const AC = window.AudioContext || window.webkitAudioContext; ctx = new AC({ sampleRate: RATE, latencyHint: 'interactive' }); } return ctx; };\n  const sendJson = (m) => { try { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); } catch { /* ignore */ } };\n  const hello = (reply) => sendJson({ t: 'hello', role: o.role, opus: opusHere, reply: !!reply });\n\n  // ---- playing what the other end sends ----\n  function play(f32) {\n    level('spk', f32); if (!speakerOn) return;\n    const c = ensureCtx(); if (c.state === 'suspended') c.resume().catch(() => {});\n    const now = c.currentTime;\n    if (nextT < now + 0.02) nextT = now + 0.12;       // (re)start with a small cushion against uneven arrival\n    if (nextT - now > 0.6) return;                      // too far behind: skip this piece so the voice catches up instead of lagging\n    const b = c.createBuffer(1, f32.length, RATE); b.copyToChannel(f32, 0);\n    const s = c.createBufferSource(); s.buffer = b; s.connect(c.destination); s.start(nextT); nextT += f32.length / RATE;\n  }\n  const getDecoder = () => {\n    if (dec) return dec;\n    dec = new AudioDecoder({ output: (ad) => { const f = new Float32Array(ad.numberOfFrames); try { ad.copyTo(f, { planeIndex: 0, format: 'f32-planar' }); } catch { ad.copyTo(f, { planeIndex: 0 }); } ad.close(); play(f); }, error: () => { dec = null; } });\n    dec.configure({ codec: 'opus', sampleRate: RATE, numberOfChannels: 1 }); return dec;\n  };\n  function onPiece(buf) {\n    const a = new Uint8Array(buf); if (a.length < 2) return;\n    if (a[0] === 0) { const i16 = new Int16Array(a.buffer.slice(a.byteOffset + 1, a.byteOffset + 1 + ((a.length - 1) & ~1))); const f = new Float32Array(i16.length); for (let i = 0; i < i16.length; i++) f[i] = i16[i] / 32768; play(f); }\n    else if (a[0] === 1 && opusHere) { try { getDecoder().decode(new EncodedAudioChunk({ type: 'key', timestamp: (tsIn += 20000), data: a.subarray(1) })); } catch { dec = null; } }\n  }\n\n  // ---- sending this end's microphone ----\n  const getEncoder = () => {\n    if (enc) return enc;\n    enc = new AudioEncoder({ output: (ch) => { const p = new Uint8Array(ch.byteLength + 1); p[0] = 1; ch.copyTo(p.subarray(1)); if (ws && ws.readyState === 1 && ws.bufferedAmount < 60000) ws.send(p); }, error: () => { enc = null; } });\n    enc.configure({ codec: 'opus', sampleRate: RATE, numberOfChannels: 1, bitrate: 24000 }); return enc;\n  };\n  function sendFrame(f32) {\n    level('mic', f32);\n    if (!ws || ws.readyState !== 1 || ws.bufferedAmount > 60000) return; // a weak connection: drop this piece\n    if (useOpus()) { try { getEncoder().encode(new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: f32.length, numberOfChannels: 1, timestamp: (tsOut += 20000), data: f32 })); } catch { enc = null; } return; }\n    const p = new Uint8Array(1 + f32.length * 2); const dv = new DataView(p.buffer); p[0] = 0;\n    for (let i = 0; i < f32.length; i++) dv.setInt16(1 + i * 2, Math.max(-1, Math.min(1, f32[i])) * 32767, true);\n    ws.send(p);\n  }\n  const WORKLET = `class Cap extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(${FRAME});this.n=0}process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===${FRAME}){this.port.postMessage(this.b.slice(0));this.n=0}}}return true}}registerProcessor('dw-cap',Cap)`;\n  async function startMic() {\n    if (mic) return true;\n    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });\n    const c = ensureCtx(); await c.resume();\n    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));\n    try { await c.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }\n    const src = c.createMediaStreamSource(stream); const node = new AudioWorkletNode(c, 'dw-cap'); const mute = c.createGain(); mute.gain.value = 0;\n    node.port.onmessage = (e) => sendFrame(e.data); src.connect(node); node.connect(mute); mute.connect(c.destination);\n    mic = { stream, src, node, mute }; emit('mic', true); return true;\n  }\n  function stopMic() {\n    if (!mic) return; try { mic.src.disconnect(); mic.node.disconnect(); mic.mute.disconnect(); } catch { /* gone */ }\n    try { mic.stream.getTracks().forEach((t) => t.stop()); } catch { /* gone */ }\n    mic = null; emit('mic', false);\n  }\n\n  // ---- the connection ----\n  async function open() {\n    if (!alive) return;\n    let url; try { url = await o.getUrl(); } catch { url = ''; }\n    if (!alive) return;\n    if (!url) { fails++; emit('reconnecting', fails); setTimeout(open, Math.min(5000, 700 * fails)); return; }\n    const sock = new WebSocket(url); sock.binaryType = 'arraybuffer'; ws = sock;\n    sock.onopen = () => { fails = 0; emit('open'); hello(false); if (o.onOpen) o.onOpen(api); };\n    sock.onmessage = (e) => {\n      if (typeof e.data !== 'string') { onPiece(e.data); return; }\n      let m; try { m = JSON.parse(e.data); } catch { return; }\n      if (m.t === 'hello') { peerOpus = !!m.opus; peerHere = true; emit('peer', true); if (!m.reply) hello(true); }\n      else if (m.t === 'helper') { peerHere = !!m.on; emit('peer', !!m.on); if (m.on) hello(false); }\n      else if (m.t === 'viewers') { try { o.onViewers && o.onViewers(Number(m.n) || 0, api); } catch { /* ignore */ } }\n      else if (o.onPeer) o.onPeer(m, api);\n    };\n    sock.onclose = () => { if (ws === sock) ws = null; if (!alive) return; fails++; emit('reconnecting', fails); setTimeout(open, Math.min(5000, 500 * fails)); };\n    sock.onerror = () => {};\n  }\n  const api = {\n    open, send: sendJson, startMic, stopMic, get micOn() { return !!mic; }, get peer() { return peerHere; }, get codec() { return useOpus() ? 'opus' : 'pcm'; },\n    setSpeaker(on) { speakerOn = !!on; }, unlock() { const c = ensureCtx(); return c.resume(); },\n    close() { alive = false; stopMic(); try { ws && ws.close(); } catch { /* gone */ } try { ctx && ctx.close(); } catch { /* gone */ } },\n  };\n  return api;\n}\n";
+/*AUDIO_CORE_END*/
+function audioPageMain() {
+  const status = (s) => { document.title = 'Dwenlite voice: ' + s; };
+  const link = createAudioLink({
+    role: 'pc',
+    getUrl: async () => { const r = await fetch('/audio-ticket', { cache: 'no-store' }); const j = await r.json(); return j.url || ''; },
+    onState: (s) => status(s),
+    onLevel: (k, v) => { if (k === 'spk' && v > (window.__spk || 0)) window.__spk = v; },
+    onPeer: (m, api) => {
+      if (m.t !== 'cfg') return;
+      if (m.listen) api.startMic().then(() => api.send({ t: 'pc', mic: true })).catch((e) => api.send({ t: 'pc', mic: false, error: String((e && e.message) || e).slice(0, 80) }));
+      else { api.stopMic(); api.send({ t: 'pc', mic: false }); }
+    },
+    onViewers: (n, api) => { if (!n) api.stopMic(); },
+  });
+  link.open();
+}
+export const audioPageHtml = () => `<!doctype html><meta charset="utf-8"><title>Dwenlite voice</title><body style="background:#111;color:#888;font:12px sans-serif;padding:12px">Dwenlite voice link. It closes itself when you stop talking.<script>${AUDIO_CORE}\n(${audioPageMain.toString()})()</script>`;
+
 // ----------------------------------------------------------------------------- a small WebSocket client (no installs): the steady connection that carries the live picture out and the owner's taps back
 export function wsClient(urlStr, h = {}) {
   const u = new URL(urlStr); const tls = u.protocol === 'wss:';
@@ -1535,6 +1557,7 @@ export function createAgent(opts) {
   const localKeys = new Map(); // one-time keys from the cloud that let the owner's page connect directly
   const wantStream = (kind) => viewers[kind].size > 0 || cloudLive.has(kind);
   function ensureStream(kind) {
+    if (kind === 'audio') return; // (voice is carried by its own page, see audioSync)
     if (streams.has(kind) || !opts.gui || !wantStream(kind)) return; // viewing the screen or the browser needs the screen permission
     log(`live view started: ${kind}`);
     const st = { stopped: false, latest: null, seq: 0, sentCloud: 0, sentLocal: 0, lastLocal: 0, lastSend: 0, inflight: 0, hold: 0, cleanup: null, proc: null, hi: viewers[kind].size > 0, born: Date.now(), level: null, procLevel: -1, lastLine: '' };
@@ -1681,6 +1704,26 @@ export function createAgent(opts) {
       } catch (e) { log('live input failed: ' + clip(e.message, 120)); }
     }
   }
+  // ---- voice: the owner speaks through their phone and it comes out of this computer, and this computer's microphone can be heard on the phone ----
+  // A small hidden browser page does the sound (browsers can play and record sound without anything to install) and talks to the relay itself.
+  const audio = { proc: null, url: '', ticket: '', lastWant: 0, port: 0 };
+  const audioWsUrl = () => (audio.url && audio.ticket && Date.now() - audio.lastWant < 30000 ? `${audio.url.replace(/^http/, 'ws')}/ws?ticket=${encodeURIComponent(audio.ticket)}` : '');
+  function stopAudioPage() { const pr = audio.proc; audio.proc = null; if (pr) { try { pr.kill(); } catch { /* gone */ } log('voice link closed'); } }
+  function startAudioPage() {
+    if (audio.proc || !audio.port) return;
+    const exe = findBrowser(); if (!exe) { log('voice link: no Chrome or Edge found on this computer'); return; }
+    const dir = path.join(os.tmpdir(), 'dwenlite-voice-profile');
+    try {
+      const pr = spawn(exe, [`--app=http://127.0.0.1:${audio.port}/audio`, `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', '--use-fake-ui-for-media-stream', '--autoplay-policy=no-user-gesture-required', '--window-position=-3000,-3000', '--window-size=240,140', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-features=CalculateNativeWinOcclusion'], { stdio: 'ignore', windowsHide: false });
+      pr.on('exit', () => { if (audio.proc === pr) audio.proc = null; }); pr.on('error', () => { if (audio.proc === pr) audio.proc = null; });
+      audio.proc = pr; log('voice link opened');
+    } catch (e) { log('voice link failed: ' + clip(e.message, 120)); }
+  }
+  function audioSync(cfg) {
+    const rc = cfg && cfg.relay; const want = !!(rc && rc.url && rc.tickets && rc.tickets.audio && cloudLive.has('audio') && opts.gui && !state.locked);
+    if (want) { audio.url = String(rc.url); audio.ticket = String(rc.tickets.audio); audio.lastWant = Date.now(); startAudioPage(); }
+    else if (audio.proc && Date.now() - audio.lastWant > 12000) stopAudioPage();
+  }
   // the direct door: the owner's page talks to this computer without going through the internet
   const LOCAL_PORTS = [47821, 47822, 47823, 47824, 47825];
   const originOk = (o) => !o || /^https:\/\/(www\.)?dwenlite\.space$/.test(o) || /^https:\/\/[\w-]+\.vercel\.app$/.test(o) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
@@ -1697,6 +1740,8 @@ export function createAgent(opts) {
       const u = new URL(req.url, 'http://127.0.0.1');
       const json = (code, o) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
       if (req.method === 'GET' && u.pathname === '/hello') return json(200, { app: 'dwenlite', device: opts.device, version: VERSION });
+      if (req.method === 'GET' && u.pathname === '/audio') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(audioPageHtml()); }
+      if (req.method === 'GET' && u.pathname === '/audio-ticket') return json(200, { url: audioWsUrl() });
       if (!keyOk(u.searchParams.get('key'))) return json(401, { error: 'Not yet.' });
       if (!opts.gui) return json(403, { error: 'Screen sharing is off for this computer.' });
       if (req.method === 'GET' && u.pathname === '/live') {
@@ -1714,7 +1759,7 @@ export function createAgent(opts) {
       json(404, { error: 'No.' });
     });
     let i = 0;
-    const tryNext = () => { if (i >= LOCAL_PORTS.length) return; const port = LOCAL_PORTS[i++]; server.once('error', tryNext); server.listen(port, '127.0.0.1', () => { server.removeListener('error', tryNext); localServer = server; log(`direct view ready on port ${port}`); }); };
+    const tryNext = () => { if (i >= LOCAL_PORTS.length) return; const port = LOCAL_PORTS[i++]; server.once('error', tryNext); server.listen(port, '127.0.0.1', () => { server.removeListener('error', tryNext); localServer = server; audio.port = port; log(`direct view ready on port ${port}`); }); };
     tryNext();
   }
   // ---- reading a picture: the online image models first (fast); this computer's own as a free backup, or first if the owner chose that ----
@@ -2519,9 +2564,9 @@ Start-Process $u`;
         state.fast = !!(config && config.fast);
         if (config && ['off', 'fallback', 'first'].includes(config.localVision)) localVis.mode = config.localVision;
         if (config && typeof config.localVisionModel === 'string') localVis.wanted = config.localVisionModel.slice(0, 60);
-        cloudLive = new Set(Array.isArray(config && config.live) ? config.live.filter((k) => k === 'browser' || k === 'screen') : []);
+        cloudLive = new Set(Array.isArray(config && config.live) ? config.live.filter((k) => k === 'browser' || k === 'screen' || k === 'audio') : []);
         if (config && config.liveKey) { localKeys.set(String(config.liveKey), Date.now() + 20 * 60000); for (const [k, e] of localKeys) if (e < Date.now()) localKeys.delete(k); }
-        relaySync(config);
+        relaySync(config); audioSync(config);
         for (const k of cloudLive) ensureStream(k);
         if (config && Array.isArray(config.checks)) syncWaits(config.checks);
         if (config && Array.isArray(config.watches) && config.watches.length) scanWatches(config.watches).catch(() => {});

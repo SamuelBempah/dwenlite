@@ -18,7 +18,7 @@ export function verify(ticket, secret = SECRET) {
   const a = Buffer.from(sig); const b = Buffer.from(want);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
   let t; try { t = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); } catch { return null; }
-  if (!t || !t.d || !['browser', 'screen'].includes(t.k) || !['helper', 'viewer'].includes(t.r) || !(t.exp > Date.now())) return null;
+  if (!t || !t.d || !['browser', 'screen', 'audio'].includes(t.k) || !['helper', 'viewer'].includes(t.r) || !(t.exp > Date.now())) return null;
   return t;
 }
 
@@ -60,7 +60,11 @@ export function createRelay({ secret = SECRET } = {}) {
       // tell the phone when it is falling behind (or recovered), so it can ask the computer for a lighter picture
       ws.report = setInterval(() => { const tot = ws.sent + ws.dropped; if (tot >= 4) send(ws, JSON.stringify({ t: 'stats', sent: ws.sent, dropped: ws.dropped })); ws.sent = 0; ws.dropped = 0; }, 2000);
       ws.on('message', (data, isBinary) => { // the owner's taps and typing go to the computer, at once
-        if (isBinary || data.length > 6000) return;
+        if (isBinary) { // voice from the phone to the computer (only in a voice room): small pieces, dropped when the computer's side is busy
+          if (t.k === 'audio' && data.length <= 6000 && r.helper && r.helper.bufferedAmount < 120_000) send(r.helper, data, { binary: true });
+          return;
+        }
+        if (data.length > 6000) return;
         let m; try { m = JSON.parse(data.toString()); } catch { return; }
         if (m && m.t === 'ping') return send(ws, JSON.stringify({ t: 'pong', ts: m.ts }));
         if (r.helper) send(r.helper, data.toString());

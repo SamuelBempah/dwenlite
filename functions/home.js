@@ -682,7 +682,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     watchCache.set(deviceId, { at: Date.now(), list }); return list;
   }
   // ---- live views: the computer sends pictures as fast as it can, and this relays them to the phone with almost no delay ----
-  const LIVE_KINDS = ["browser", "screen"]; const RING = 3;
+  const LIVE_KINDS = ["browser", "screen", "audio"]; const RING = 3;
   const inputWake = new Map(); // computer id -> check-ins waiting for something the owner does
   const liveMem = new Map(); // newest picture per stream, held in memory so a viewer on the same server instance gets it at once
   async function liveFrames(deviceId, kind) { const docs = await Promise.all(Array.from({ length: RING }, (_, i) => db.collection("homeFrames").doc(`${deviceId}_${kind}_${i}`).get())); return docs.filter((d) => d.exists).map((d) => d.data()); }

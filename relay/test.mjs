@@ -30,4 +30,13 @@ const other = new WebSocket(`${base}/ws?ticket=${mk('d2', 'screen', 'viewer')}`)
 helper.send(Buffer.from([9])); await new Promise((r) => setTimeout(r, 200)); assert.strictEqual(leaked, 0, 'rooms are separate');
 // the computer leaving is announced
 helper.close(); await new Promise((r) => setTimeout(r, 200)); assert(texts.filter((t) => t.t === 'helper').pop().on === false);
+// voice rooms carry sound both ways; other rooms never take sound from the viewer
+const aHelperGot = []; const aHelper = new WebSocket(`${base}/ws?ticket=${mk('d3', 'audio', 'helper')}`); aHelper.binaryType = 'arraybuffer'; aHelper.on('message', (d, b) => { if (b) aHelperGot.push(Buffer.from(d)); });
+await new Promise((r) => aHelper.on('open', r));
+const aViewer = new WebSocket(`${base}/ws?ticket=${mk('d3', 'audio', 'viewer')}`); aViewer.binaryType = 'arraybuffer'; const aViewerGot = []; aViewer.on('message', (d, b) => { if (b) aViewerGot.push(Buffer.from(d)); });
+await new Promise((r) => aViewer.on('open', r)); await new Promise((r) => setTimeout(r, 150));
+aViewer.send(Buffer.from([1, 9, 9])); aHelper.send(Buffer.from([0, 7, 7])); await new Promise((r) => setTimeout(r, 200));
+assert.deepStrictEqual([...aHelperGot[0]], [1, 9, 9], 'voice reaches the computer'); assert.deepStrictEqual([...aViewerGot[0]], [0, 7, 7], 'voice reaches the phone');
+const before = gotInput.length; viewer.send(Buffer.from([5, 5, 5])); await new Promise((r) => setTimeout(r, 150)); assert.strictEqual(gotInput.length, before, 'no sound passes in a screen room');
+aHelper.close(); aViewer.close();
 viewer.close(); other.close(); server.close(); console.log('RELAY TESTS PASSED'); process.exit(0);
