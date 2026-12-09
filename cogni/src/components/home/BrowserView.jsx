@@ -30,7 +30,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
   useEffect(() => {
     const w = watchLive({
       deviceId: device.id, kind,
-      onFrame: (r) => { metaRef.current = r.meta; if (r.meta && r.meta.url) setAddr((a0) => (editingRef.current ? a0 : r.meta.url)); setSlow(false); setErr(''); setFrame({ ...r.meta, image: r.image || '' }); },
+      onFrame: (r) => { metaRef.current = r.meta; if (r.meta && r.meta.url) setAddr((a0) => (editingRef.current ? a0 : r.meta.url)); setSlow(false); setErr(''); setFrame({ ...r.meta, image: r.image || '', src: r.src || '' }); },
       onWaiting: (ms, n) => { if (n >= 2) setSlow(true); },
       onError: (m) => setErr(m),
       onStatus: (s) => setLink(s),
@@ -110,7 +110,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
   };
   const onCompEnd = (e) => { composing.current = false; if (e.data) send({ op: 'text', text: e.data }); resetTyper(); };
 
-  const showing = frame && frame.open && frame.image;
+  const showing = frame && frame.open && (frame.image || frame.src);
   return createPortal(
     <div className="fixed inset-0 z-[120] flex flex-col bg-black" role="dialog" aria-label={isScreen ? 'Screen' : 'Browser'}>
       {isScreen ? (
@@ -151,7 +151,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
           </div>)}</div>}
         {err && <p className="max-w-xs p-6 text-center text-sm text-slate-300">{err}</p>}
         {frame && !frame.open && !err && <p className="max-w-xs p-6 text-center text-sm text-slate-300">{isScreen ? (frame.error ? 'The screen could not be shown.' : 'The screen is not available right now.') : 'Nothing is open in the browser right now. Type a web address above, or wait for the assistant to open a page.'}</p>}
-        {showing && <img ref={imgRef} src={`data:image/jpeg;base64,${frame.image}`} alt={isScreen ? 'The screen' : 'The browser'} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }} onWheel={wheel} className="h-full w-full select-none object-contain" style={{ touchAction: 'none', cursor: isScreen ? 'default' : 'pointer' }} draggable={false} />}
+        {showing && <img ref={imgRef} src={frame.src || `data:image/jpeg;base64,${frame.image}`} alt={isScreen ? 'The screen' : 'The browser'} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }} onWheel={wheel} className="h-full w-full select-none object-contain" style={{ touchAction: 'none', cursor: isScreen ? 'default' : 'pointer' }} draggable={false} />}
         {link === 'reconnecting' && <div className="pointer-events-none absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full bg-amber-500/90 px-3 py-1 text-xs font-semibold text-black"><WifiOff size={13} /> Weak signal. Reconnecting...</div>}
         {lowNote && link !== 'reconnecting' && <div className="pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full bg-black/70 px-3 py-1 text-[11px] text-slate-200">{lowNote}</div>}
         {ping && <span key={ping.k} className="pointer-events-none fixed z-30 h-9 w-9 -translate-x-1/2 -translate-y-1/2 animate-ping rounded-full border-2" style={{ left: ping.x, top: ping.y, borderColor: ping.right ? '#f59e0b' : '#34d399' }} />}

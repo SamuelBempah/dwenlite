@@ -318,6 +318,12 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     return go();
   }
   let orDownUntil = 0; // after a failure OpenRouter is skipped for a few minutes so chats do not wait on it
+  // the live-view relay (a small separate service that carries the picture and the owner's taps over one steady connection). Without these two settings the live view uses the slower built-in route.
+  const RELAY_URL = defineString("RELAY_URL", { default: "" });
+  const RELAY_SECRET = defineString("RELAY_SECRET", { default: "" });
+  const relayOn = () => !!(RELAY_URL.value() && RELAY_SECRET.value());
+  const relayTicket = (deviceId, kind, role) => { const b = Buffer.from(JSON.stringify({ d: deviceId, k: kind, r: role, exp: Date.now() + 10 * 60000 })).toString("base64url"); return `${b}.${crypto.createHmac("sha256", RELAY_SECRET.value()).update(b).digest("base64url")}`; };
+  const relayConfig = (devId, data) => { if (!relayOn()) return undefined; const tickets = {}; for (const k of LIVE_KINDS) if ((data[`live_${k}`] || 0) > Date.now()) tickets[k] = relayTicket(devId, k, "helper"); return Object.keys(tickets).length ? { url: RELAY_URL.value().replace(/\/+$/, ""), tickets } : undefined; };
   const VISION_DAILY_MAX = defineString("VISION_DAILY_MAX", { default: "1000" }); // a safety cap on how many pictures are read per day, across everyone
 
   const real = (v) => { const t = String(v == null ? "" : v).trim(); return t && t.toLowerCase() !== "none" ? t : ""; }; // "none" means not set (it stops the deploy from asking)
@@ -1532,7 +1538,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
               let watches = []; try { watches = await watchesFor(ref.id); } catch (e) { /* optional */ }
               let checks = []; try { checks = await checksFor(ref.id); } catch (e) { /* optional */ }
               if (wasAway) { try { const rq = await db.collection("homeRoutines").where("deviceId", "==", ref.id).get(); for (const rd of rq.docs) if (rd.data().trigger && rd.data().trigger.kind === "online") await fireTrigger(rd.id, rd.data(), `The computer "${snap.data().name}" just came back online after ${Math.round(gap / 60000)} minutes away.`); } catch (e) { logger.warn("online trigger failed", e.message); } }
-              if (body.noJob) return res.status(200).json({ job: null, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "off", localVisionModel: snap.data().localVisionModel || "", checks } }); // a heartbeat while a long job is running
+              if (body.noJob) return res.status(200).json({ job: null, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", relay: relayConfig(ref.id, snap.data()), localVision: snap.data().localVision || "off", localVisionModel: snap.data().localVisionModel || "", checks } }); // a heartbeat while a long job is running
               if (body.wait && (snap.data().viewUntil || 0) > Date.now()) await waitForPendingJob(ref.id, 12000);
               const q = await db.collection("homeJobs").where("deviceId", "==", ref.id).where("status", "==", "pending").limit(10).get();
               const docs = q.docs.sort((a, b) => (a.data().createdAt || 0) - (b.data().createdAt || 0));
@@ -1545,9 +1551,9 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
                   tx.update(d.ref, { status: "running", startedAt: Date.now(), ...hide });
                   return before;
                 });
-                if (claimed) return res.status(200).json({ job: { id: d.id, type: claimed.type, args: claimed.args }, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "off", localVisionModel: snap.data().localVisionModel || "", checks } });
+                if (claimed) return res.status(200).json({ job: { id: d.id, type: claimed.type, args: claimed.args }, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", relay: relayConfig(ref.id, snap.data()), localVision: snap.data().localVision || "off", localVisionModel: snap.data().localVisionModel || "", checks } });
               }
-              return res.status(200).json({ job: null, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", localVision: snap.data().localVision || "off", localVisionModel: snap.data().localVisionModel || "", checks } });
+              return res.status(200).json({ job: null, config: { folders: (snap.data().folders || []), watches, fast: (snap.data().viewUntil || 0) > Date.now(), live: LIVE_KINDS.filter((k) => (snap.data()[`live_${k}`] || 0) > Date.now()), liveKey: (snap.data().liveKeyUntil || 0) > Date.now() ? snap.data().liveKey : "", relay: relayConfig(ref.id, snap.data()), localVision: snap.data().localVision || "off", localVisionModel: snap.data().localVisionModel || "", checks } });
             }
             if (action === "agent_frame") {
               const kind = LIVE_KINDS.includes(body.kind) ? body.kind : "";
@@ -2089,11 +2095,11 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             if (!kind || !dev) return res.status(404).json({ error: "No such computer." });
             if (body.local) { // the page will connect straight to the computer: hand over a one-time key (no pictures go through here)
               const key = crypto.randomBytes(24).toString("base64url");
-              await dev.ref.update({ liveKey: key, liveKeyUntil: Date.now() + 20 * 60000, viewUntil: Date.now() + 45000 });
-              return res.status(200).json({ ok: true, key });
+              await dev.ref.update({ liveKey: key, liveKeyUntil: Date.now() + 20 * 60000, viewUntil: Date.now() + 45000, ...(relayOn() ? { [`live_${kind}`]: Date.now() + 25000 } : {}) });
+              return res.status(200).json({ ok: true, key, relay: relayOn() ? { url: RELAY_URL.value().replace(/\/+$/, ""), ticket: relayTicket(dev.id, kind, "viewer") } : null });
             }
             await dev.ref.update({ [`live_${kind}`]: Date.now() + 25000, viewUntil: Date.now() + 45000 });
-            return res.status(200).json({ ok: true });
+            return res.status(200).json({ ok: true, ...(body.ws && relayOn() ? { relay: { url: RELAY_URL.value().replace(/\/+$/, ""), ticket: relayTicket(dev.id, kind, "viewer") } } : {}) });
           }
           if (action === "live_frame") { // waits (up to a few seconds) for a picture newer than the one you have
             const kind = LIVE_KINDS.includes(body.kind) ? body.kind : ""; const dev = await liveOwner(uid, body.deviceId);

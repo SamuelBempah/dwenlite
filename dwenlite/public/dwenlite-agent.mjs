@@ -21,8 +21,9 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
+import https from 'node:https';
 
-export const VERSION = '2.31.1';
+export const VERSION = '2.32.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -883,6 +884,58 @@ export function createBrowser({ root, api, log, see }) {
   return { run, close: closeAll, screencast, isOpen, pageInfo, input };
 }
 
+// ----------------------------------------------------------------------------- a small WebSocket client (no installs): the steady connection that carries the live picture out and the owner's taps back
+export function wsClient(urlStr, h = {}) {
+  const u = new URL(urlStr); const tls = u.protocol === 'wss:';
+  const key = crypto.randomBytes(16).toString('base64');
+  const req = (tls ? https : http).request({ host: u.hostname, port: u.port || (tls ? 443 : 80), path: u.pathname + u.search, headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Key': key, 'Sec-WebSocket-Version': '13' } });
+  let sock = null; let open = false; let closed = false; let buf = Buffer.alloc(0); let frag = null;
+  const done = (why) => { if (closed) return; closed = true; open = false; try { sock && sock.destroy(); } catch { /* gone */ } h.onClose && h.onClose(why); };
+  const frame = (op, payload) => {
+    const len = payload.length; const head = len < 126 ? Buffer.alloc(2) : len < 65536 ? Buffer.alloc(4) : Buffer.alloc(10);
+    head[0] = 0x80 | op;
+    if (len < 126) head[1] = 0x80 | len; else if (len < 65536) { head[1] = 0x80 | 126; head.writeUInt16BE(len, 2); } else { head[1] = 0x80 | 127; head.writeBigUInt64BE(BigInt(len), 2); }
+    const mask = crypto.randomBytes(4); const out = Buffer.alloc(len); for (let i = 0; i < len; i++) out[i] = payload[i] ^ mask[i & 3];
+    return Buffer.concat([head, mask, out]);
+  };
+  const api = {
+    get open() { return open && !closed; },
+    get buffered() { return sock ? sock.writableLength : 0; },
+    send(data) { if (!open || closed) return false; const isText = typeof data === 'string'; try { sock.write(frame(isText ? 1 : 2, isText ? Buffer.from(data, 'utf8') : data)); return true; } catch { return false; } },
+    close() { try { if (open && sock) sock.write(frame(8, Buffer.alloc(0))); } catch { /* gone */ } done('closed'); },
+  };
+  const parse = () => {
+    for (;;) {
+      if (buf.length < 2) return;
+      const fin = !!(buf[0] & 0x80); const op = buf[0] & 15; let len = buf[1] & 0x7f; let off = 2;
+      if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; } else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); off = 10; }
+      if (len > 8_000_000) return done('too big');
+      if (buf.length < off + len) return;
+      const payload = buf.subarray(off, off + len); buf = buf.subarray(off + len);
+      if (op === 8) return done('closed by server');
+      if (op === 9) { try { sock.write(frame(10, Buffer.from(payload))); } catch { /* gone */ } continue; }
+      if (op === 10) continue;
+      let kind = op; let data = Buffer.from(payload);
+      if (op === 0 && frag) { frag.parts.push(data); if (!fin) continue; data = Buffer.concat(frag.parts); kind = frag.op; frag = null; }
+      else if (!fin) { frag = { op, parts: [data] }; continue; }
+      if (h.onMessage) h.onMessage(kind === 1 ? data.toString('utf8') : data, kind === 2);
+    }
+  };
+  req.on('upgrade', (res, socket, head) => {
+    const want = crypto.createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    if (res.headers['sec-websocket-accept'] !== want) { socket.destroy(); return done('bad handshake'); }
+    sock = socket; open = true; socket.setNoDelay(true); socket.on('data', (d) => { buf = buf.length ? Buffer.concat([buf, d]) : d; parse(); });
+    socket.on('close', () => done('closed')); socket.on('error', (e) => done(e.message));
+    if (head && head.length) { buf = Buffer.from(head); parse(); }
+    h.onOpen && h.onOpen();
+  });
+  req.on('response', (res) => { res.resume(); done(`status ${res.statusCode}`); });
+  req.on('error', (e) => done(e.message));
+  req.setTimeout(10000, () => { req.destroy(); done('timeout'); });
+  req.end();
+  return api;
+}
+
 // ----------------------------------------------------------------------------- other devices: Android phones over USB or Wi-Fi debugging, and things on the local network
 // On an Android phone the helper runs inside Termux, and the phone controls itself through its own Wireless debugging
 export const IS_PHONE = process.platform === 'android' || !!process.env.TERMUX_VERSION;
@@ -1520,7 +1573,14 @@ export function createAgent(opts) {
             for (const r of viewers[kind]) { if (!r.writableNeedDrain) { try { r.write(payload); } catch { viewers[kind].delete(r); } } }
           }
           // through the relay (a phone away from home): the newest picture, with a couple in flight at once
-          if (cloudLive.has(kind) && st.latest && st.latest.image.length < 800000 && st.inflight < (kind === 'screen' ? 4 : 3) && Date.now() >= st.hold) {
+          // over the relay: one continuous stream, newest picture only, skipped (never queued) while the connection is still busy with the last one
+          const rl = relayOpen(kind);
+          if (rl && rl.viewers > 0 && st.latest && st.latest.image && (st.latest.n !== st.sentRelay || st.relayGen !== rl.gen) && t0 - (st.lastRelay || 0) >= lv.gap && rl.ws.buffered < 250000) {
+            const metaJson = JSON.stringify({ t: 'meta', meta: st.latest.meta });
+            if (metaJson !== st.relayMeta || st.relayGen !== rl.gen) { st.relayMeta = metaJson; rl.ws.send(metaJson); }
+            rl.ws.send(Buffer.from(st.latest.image, 'base64')); st.sentRelay = st.latest.n; st.relayGen = rl.gen; st.lastRelay = t0;
+          }
+          if (!rl && cloudLive.has(kind) && st.latest && st.latest.image.length < 800000 && st.inflight < (kind === 'screen' ? 4 : 3) && Date.now() >= st.hold) {
             const fresh = st.latest.n !== st.sentCloud;
             if (fresh ? t0 - st.lastSend >= (st.hi ? 0 : lv.gap) : (!st.sameBusy && t0 - st.lastSend > 60)) { // a new picture, or (when nothing changed) a tiny check-in so the owner's taps and typing are picked up quickly
               const same = !fresh && t0 - (st.lastFull || 0) < 10000;
@@ -1537,6 +1597,28 @@ export function createAgent(opts) {
       } catch (e) { log('live view stopped: ' + clip(e.message, 160)); stopAll(); }
     })();
   }
+  // ---- the steady connection to the relay: pictures go out in one continuous stream and the owner's taps come straight back ----
+  const relays = new Map(); // kind -> { ws, url, ticket, retryAt, fails, gen }
+  function relaySync(cfg) {
+    const rc = cfg && cfg.relay;
+    for (const kind of ['browser', 'screen']) {
+      const want = !!(rc && rc.url && rc.tickets && rc.tickets[kind] && cloudLive.has(kind) && opts.gui);
+      let r = relays.get(kind);
+      if (!want) { if (r && r.ws) { try { r.ws.close(); } catch { /* gone */ } } relays.delete(kind); continue; }
+      if (!r) { r = { ws: null, url: '', ticket: '', retryAt: 0, fails: 0, gen: 0 }; relays.set(kind, r); }
+      r.url = String(rc.url); r.ticket = String(rc.tickets[kind]);
+      if (r.ws || Date.now() < r.retryAt) continue;
+      try {
+        const ws = wsClient(`${r.url.replace(/^http/, 'ws')}/ws?ticket=${encodeURIComponent(r.ticket)}`, {
+          onOpen: () => { r.fails = 0; r.viewers = 0; r.gen++; log(`live relay connected: ${kind}`); },
+          onMessage: (data, bin) => { if (bin) return; try { const m = JSON.parse(data); if (m && m.t === 'viewers') { const was = r.viewers || 0; r.viewers = Number(m.n) || 0; if (r.viewers > was) r.gen++; } else if (m && m.op) liveOps(kind, [m]).catch(() => {}); } catch { /* ignore */ } },
+          onClose: (why) => { if (r.ws === ws) r.ws = null; r.fails++; r.retryAt = Date.now() + Math.min(15000, 1000 * r.fails); if (r.fails === 1 || r.fails % 10 === 0) log(`live relay closed (${kind}): ${clip(why, 80)}`); },
+        });
+        r.ws = ws;
+      } catch (e) { r.fails++; r.retryAt = Date.now() + Math.min(15000, 1000 * r.fails); }
+    }
+  }
+  const relayOpen = (kind) => { const r = relays.get(kind); return r && r.ws && r.ws.open ? r : null; };
   // ---- what the owner does in a live view: on the browser it goes to the browser; on the screen it is real mouse and keyboard on this computer ----
   const ctl = { chain: Promise.resolve(), dims: null, at: 0 };
   const wi = { proc: null, ready: null, dims: null, idle: null };
@@ -2434,6 +2516,7 @@ Start-Process $u`;
         if (config && typeof config.localVisionModel === 'string') localVis.wanted = config.localVisionModel.slice(0, 60);
         cloudLive = new Set(Array.isArray(config && config.live) ? config.live.filter((k) => k === 'browser' || k === 'screen') : []);
         if (config && config.liveKey) { localKeys.set(String(config.liveKey), Date.now() + 20 * 60000); for (const [k, e] of localKeys) if (e < Date.now()) localKeys.delete(k); }
+        relaySync(config);
         for (const k of cloudLive) ensureStream(k);
         if (config && Array.isArray(config.checks)) syncWaits(config.checks);
         if (config && Array.isArray(config.watches) && config.watches.length) scanWatches(config.watches).catch(() => {});

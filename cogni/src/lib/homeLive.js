@@ -6,7 +6,7 @@ const PORTS = [47821, 47822, 47823, 47824, 47825];
 // A live picture of the computer's browser or screen.
 // On the same computer (or the same home network) the page connects straight to the helper: smooth and instant.
 // Anywhere else it is relayed through the cloud, which works from anywhere but is slower.
-function direct({ deviceId, kind, onFrame, onError, key }) {
+function direct({ deviceId, kind, onFrame, onError, key, directMs: opts_directMs }) {
   let alive = true; let base = ''; const ac = new AbortController();
   const handle = {
     mode: 'direct',
@@ -17,7 +17,7 @@ function direct({ deviceId, kind, onFrame, onError, key }) {
     (async () => {
       const t0 = Date.now(); let got = false;
       // find the helper's port, then keep asking until it accepts the key (it learns the key within a second or two)
-      while (alive && !got && Date.now() - t0 < 12000) {
+      while (alive && !got && Date.now() - t0 < (opts_directMs || 12000)) {
         if (!base) for (const p of PORTS) { try { const r = await fetch(`http://127.0.0.1:${p}/hello`, { signal: AbortSignal.timeout(900) }); const j = await r.json(); if (j && j.app === 'dwenlite' && j.device === deviceId) { base = `http://127.0.0.1:${p}`; break; } } catch { /* not this one */ } }
         if (!base) { await sleep(500); continue; }
         try {
@@ -64,6 +64,54 @@ function relay({ deviceId, kind, onFrame, onWaiting, onError, onStatus }) {
   return { mode: 'relay', stop: () => { alive = false; }, input: (op) => homeCall('live_input', { deviceId, kind, op }).catch(() => {}) };
 }
 
+// The steady connection through the relay (works from anywhere, and is smooth): one WebSocket carries the pictures in and the taps out.
+// Pictures are decoded one at a time and only the newest is shown, so a slow moment never builds a queue.
+function wsRelay({ deviceId, kind, onFrame, onError, onStatus, onStats, relay }) {
+  let alive = true; let ws = null; let fails = 0; let meta = { open: true }; let prevUrl = ''; let busy = false; let next = null; let ever = false; let rel = relay; let ka = null; let pingT = null;
+  const handle = { mode: 'ws', stop: () => { alive = false; clearInterval(ka); clearInterval(pingT); try { ws && ws.close(); } catch { /* gone */ } }, input: (op) => { try { if (ws && ws.readyState === 1) ws.send(JSON.stringify(op)); } catch { /* ignore */ } return Promise.resolve(); } };
+  const pump = async () => {
+    if (busy || !next) return; busy = true; const blob = next; next = null;
+    const url = URL.createObjectURL(blob);
+    try { const im = new Image(); im.src = url; await im.decode(); } catch { /* show it anyway */ }
+    const old = prevUrl; prevUrl = url;
+    onFrame({ seq: Date.now(), image: '', src: url, meta });
+    if (old) setTimeout(() => URL.revokeObjectURL(old), 1500);
+    busy = false; pump();
+  };
+  let resolveReady; handle.ready = new Promise((r) => { resolveReady = r; });
+  const open = () => {
+    if (!alive) return;
+    let sock; try { sock = new WebSocket(`${rel.url.replace(/^http/, 'ws')}/ws?ticket=${encodeURIComponent(rel.ticket)}`); } catch { resolveReady(false); return; }
+    sock.binaryType = 'blob'; ws = sock; let opened = false;
+    sock.onopen = () => { opened = true; ever = true; fails = 0; onStatus && onStatus('ok'); resolveReady(true); };
+    sock.onmessage = (e) => {
+      if (typeof e.data === 'string') {
+        let m; try { m = JSON.parse(e.data); } catch { return; }
+        if (m.t === 'meta') meta = { ...m.meta };
+        else if (m.t === 'stats') onStats && onStats(m);
+        else if (m.t === 'pong') onStats && onStats({ t: 'rtt', ms: Date.now() - m.ts });
+        else if (m.t === 'helper') onStatus && onStatus(m.on ? 'ok' : 'waiting');
+      } else { next = e.data; pump(); }
+    };
+    sock.onclose = async () => {
+      if (!alive) return; if (ws === sock) ws = null;
+      if (!ever) { resolveReady(false); return; } // never worked: let the caller fall back
+      fails++; if (fails > 40) { onError && onError('Lost the connection to the computer.'); return; }
+      onStatus && onStatus('reconnecting', fails);
+      await sleep(Math.min(4000, 400 * fails));
+      if (!alive) return;
+      try { const r = await homeCall('live_start', { deviceId, kind, ws: true }); if (r && r.relay) rel = r.relay; } catch { /* try with the old ticket */ }
+      open();
+    };
+    sock.onerror = () => { if (!opened && !ever) resolveReady(false); };
+  };
+  open();
+  setTimeout(() => resolveReady(false), 6000); // no answer in six seconds: use the other route
+  ka = setInterval(async () => { try { const r = await homeCall('live_start', { deviceId, kind, ws: true }); if (r && r.relay) rel = r.relay; } catch { /* next time */ } }, 15000);
+  pingT = setInterval(() => { try { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'ping', ts: Date.now() })); } catch { /* ignore */ } }, 3000);
+  return handle;
+}
+
 // How sharp the picture is: 0 saver, 1 low, 2 balanced, 3 sharp. "Auto" follows the connection: when pictures start arriving late it
 // steps down (smaller, calmer pictures that still play smoothly) and it steps back up when the connection recovers.
 export const QUALITY_NAMES = ['Data saver', 'Low', 'Balanced', 'Sharp'];
@@ -85,10 +133,10 @@ export function watchLive(opts) {
     l = Math.max(0, Math.min(3, l)); if (l === level && sentLevel === l) return;
     level = l; lastChange = Date.now(); good = 0; lags.length = 0;
     opts.onLevel && opts.onLevel(level, mode === 'auto', why);
-    if (inner && (inner.mode === 'relay' || inner.mode === 'direct')) { sentLevel = l; inner.input({ op: 'quality', level: l }); }
+    if (inner && ['relay', 'direct', 'ws'].includes(inner.mode)) { sentLevel = l; inner.input({ op: 'quality', level: l }); }
   };
   const judge = (r) => { // is the connection keeping up?
-    if (mode !== 'auto' || !r || !r.seq) return;
+    if (mode !== 'auto' || !r || !r.seq || (inner && inner.mode === 'ws')) return;
     const lag = Date.now() - r.seq; lags.push(lag); if (lags.length > 40) lags.shift();
     if (lags.length < 6) return;
     const base = Math.min(...lags); const recent = lags.slice(-4); const extra = recent.reduce((a, b) => a + b, 0) / recent.length - base; // how much later than its best time a picture arrives (clock differences cancel out)
@@ -98,10 +146,19 @@ export function watchLive(opts) {
     else good = 0;
   };
   let lastResend = 0;
+  let calm = 0;
+  const stats = (m) => { // the relay says how many pictures the phone could not take in the last two seconds
+    if (mode !== 'auto' || !m) return;
+    if (m.t === 'rtt') { opts.onRtt && opts.onRtt(m.ms); return; }
+    const tot = (m.sent || 0) + (m.dropped || 0); if (!tot) return; const lost = (m.dropped || 0) / tot; const now = Date.now();
+    if (lost > 0.35 && now - lastChange > 3000) { calm = 0; setLevel(level - 1, 'slow'); }
+    else if (lost < 0.05) { calm++; if (calm >= 5 && now - lastChange > 8000 && level < 3) { calm = 0; setLevel(level + 1, 'good'); } }
+    else calm = 0;
+  };
   const wrapped = { ...opts, onFrame: (r) => {
     judge(r);
     const ml = r && r.meta && Number.isInteger(r.meta.level) ? r.meta.level : null; // the computer restarted its picture at another step than asked: ask again
-    if (ml != null && ml !== level && Date.now() - lastResend > 3000 && inner && (inner.mode === 'relay' || inner.mode === 'direct')) { lastResend = Date.now(); inner.input({ op: 'quality', level }); }
+    if (ml != null && ml !== level && Date.now() - lastResend > 3000 && inner && ['relay', 'direct', 'ws'].includes(inner.mode)) { lastResend = Date.now(); inner.input({ op: 'quality', level }); }
     opts.onFrame && opts.onFrame(r);
   } };
   const apply = (h) => {
@@ -113,13 +170,21 @@ export function watchLive(opts) {
   };
   (async () => {
     let key = '';
-    try { const r = await homeCall('live_start', { deviceId: opts.deviceId, kind: opts.kind, local: true }); key = r.key || ''; } catch (e) { if (!stopped) opts.onError && opts.onError(e.message); return; }
+    let relayOffer = null;
+    try { const r = await homeCall('live_start', { deviceId: opts.deviceId, kind: opts.kind, local: true }); key = r.key || ''; relayOffer = r.relay || null; } catch (e) { if (!stopped) opts.onError && opts.onError(e.message); return; }
     if (stopped) return;
     if (key && typeof fetch === 'function') {
-      const d = direct({ ...wrapped, key });
+      const d = direct({ ...wrapped, key, directMs: relayOffer ? 2500 : 12000 }); // (away from home there is nothing to find on this device, so move on quickly when the relay is there)
       inner = d; // so input is not lost while connecting
       if (await d.ready) { if (stopped) { d.stop(); return; } apply(d); return; }
       d.stop();
+    }
+    if (stopped) return;
+    if (relayOffer && typeof WebSocket !== 'undefined') {
+      const w = wsRelay({ ...wrapped, relay: relayOffer, onStats: (m) => stats(m) });
+      inner = w; // input is not lost while connecting
+      if (await w.ready) { if (stopped) { w.stop(); return; } apply(w); return; }
+      w.stop();
     }
     if (stopped) return;
     apply(relay(wrapped));
@@ -129,6 +194,6 @@ export function watchLive(opts) {
     get level() { return level; },
     setQuality: (q) => { if (q === 'auto') { mode = 'auto'; setLevel(inner && inner.mode === 'direct' ? 3 : startLevel(), 'auto'); } else { mode = 'manual'; setLevel(Number(q), 'manual'); } },
     stop: () => { stopped = true; inner && inner.stop(); },
-    input: (op) => { if (op && op.op === 'resize') size = { w: op.w, h: op.h }; if (inner && (inner.mode === 'relay' || inner.mode === 'direct')) return inner.input(op); pending.push(op); return Promise.resolve(); },
+    input: (op) => { if (op && op.op === 'resize') size = { w: op.w, h: op.h }; if (inner && ['relay', 'direct', 'ws'].includes(inner.mode)) return inner.input(op); pending.push(op); return Promise.resolve(); },
   };
 }
