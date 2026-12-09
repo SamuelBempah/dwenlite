@@ -67,7 +67,13 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
   useEffect(() => { if (frame && frame.open && frame.editable === false && typeRef.current && document.activeElement === typeRef.current) typeRef.current.blur(); }, [frame]);
 
   const send = (op) => live.current && live.current.input(op);
-  const toUV = (e) => { const r = imgRef.current && imgRef.current.getBoundingClientRect(); if (!r || !r.width) return null; return { u: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), v: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) }; };
+  const toUV = (e) => { // the picture is fitted inside its box with empty bars at the sides or top, so work out where the picture itself is
+    const el = imgRef.current; const r = el && el.getBoundingClientRect(); if (!r || !r.width) return null;
+    const iw = el.naturalWidth || el.videoWidth || 0; const ih = el.naturalHeight || el.videoHeight || 0;
+    let x = r.left; let y = r.top; let w = r.width; let h = r.height;
+    if (iw && ih) { const k = Math.min(r.width / iw, r.height / ih); w = iw * k; h = ih * k; x = r.left + (r.width - w) / 2; y = r.top + (r.height - h) / 2; }
+    return { u: Math.max(0, Math.min(1, (e.clientX - x) / w)), v: Math.max(0, Math.min(1, (e.clientY - y) / h)) };
+  };
   const toPage = (e) => { const m = metaRef.current; const r = imgRef.current && imgRef.current.getBoundingClientRect(); if (!m || !m.w || !r || !r.width) return null; return { x: Math.round(((e.clientX - r.left) / r.width) * m.w), y: Math.round(((e.clientY - r.top) / r.height) * m.h), scale: m.w / r.width }; };
   const resetTyper = () => { const t = typeRef.current; if (t) { t.value = SENT; try { t.setSelectionRange(SENT.length, SENT.length); } catch { /* ignore */ } } };
 
