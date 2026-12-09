@@ -407,7 +407,12 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
           else if (st >= 500 || !st) cooldown[name] = Date.now() + 10 * 1000;
         }
       }
-      if (!text) { const e = new Error("The image reader is overloaded right now. Please try again in a little while."); e.code = "vision_failed"; e.detail = fails.join(" | ") || "No provider answered."; logger.error("all image models failed", e.detail); throw e; }
+      if (!text) {
+        const joined = fails.join(" | ");
+        const why = !paidOk ? `The daily picture-reading limit (${Number(VISION_DAILY_MAX.value()) || 1000}) has been reached. It starts again tomorrow, or an admin can raise it.`
+          : "The image reader is overloaded right now. Please try again in a little while."; // (no provider details are shown to people; they are in the server log)
+        const e = new Error(why); e.code = "vision_failed"; e.detail = joined || (paidOk ? "No provider answered." : "Daily cap reached."); logger.error("all image models failed", e.detail); throw e;
+      }
       seen.set(cacheKey, { text, at: Date.now() });
       if (seen.size > 30) seen.delete(seen.keys().next().value);
       db.collection("homeVisionCache").doc(cacheKey).set({ text: clip(text, 8000), at: Date.now() }).catch(() => {});
