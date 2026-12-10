@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.37.0';
+export const VERSION = '2.38.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -428,6 +428,7 @@ while ($true) {
       [System.Windows.Forms.SendKeys]::SendWait([System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($p[1])))
     }
   } catch {}
+  [Console]::Out.WriteLine('A'); [Console]::Out.Flush()
 }
 `;
 const PS_SCROLL = `param([int]$Amount)
@@ -1669,19 +1670,20 @@ export function createAgent(opts) {
   // ---- what the owner does in a live view: on the browser it goes to the browser; on the screen it is real mouse and keyboard on this computer ----
   const ctl = { chain: Promise.resolve(), dims: null, at: 0, moveQ: null, lastClick: null, ack: { n: 0, op: '', err: '', t: 0 } };
   const withAck = (m) => (m && m.open && ctl.ack.n + (ctl.ack.err ? 1 : 0) > 0 ? { ...m, ack: { n: ctl.ack.n, op: ctl.ack.op, err: Date.now() - ctl.ack.t < 20000 ? ctl.ack.err : '' } } : m); // (what this computer has done with the owner's taps, shown on their phone)
-  const wi = { proc: null, ready: null, dims: null, idle: null, mons: null, mon: -1 }; // mon: which screen is shown and controlled (-1 = the main one)
+  const wi = { proc: null, ready: null, dims: null, idle: null, mons: null, mon: -1, up: false, pending: 0, lastAck: 0 }; // mon: which screen is shown and controlled (-1 = the main one)
   const monIndex = () => { const L = wi.mons || []; if (wi.mon >= 0 && wi.mon < L.length) return wi.mon; const p = L.findIndex((q) => q.p); return p >= 0 ? p : 0; };
   function winInput() { // the always-running input helper (Windows)
     if (wi.proc && wi.ready) return wi.ready;
     const proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psFile('input', PS_INPUT)], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
-    wi.proc = proc; proc.stdin.on('error', () => {});
+    wi.proc = proc; wi.up = false; wi.pending = 0; wi.lastAck = Date.now(); proc.stdin.on('error', () => {});
     wi.ready = new Promise((resolve) => {
       let buf = ''; const t = setTimeout(() => resolve(false), 9000);
       proc.stdout.on('data', (d) => {
         buf += d;
         const mm = /MONS ([^\r\n]+)/.exec(buf);
         if (mm) wi.mons = mm[1].trim().split(';').map((q) => { const a = q.split(',').map(Number); return { i: a[0], x: a[1], y: a[2], w: a[3], h: a[4], p: a[5] === 1 }; }).filter((q) => q.w > 0 && q.h > 0);
-        const m = /D (\d+) (\d+)/.exec(buf); if (m) { wi.dims = { w: Number(m[1]), h: Number(m[2]) }; clearTimeout(t); buf = ''; resolve(true); }
+        if (!wi.up) { const m = /D (\d+) (\d+)/.exec(buf); if (m) { wi.dims = { w: Number(m[1]), h: Number(m[2]) }; clearTimeout(t); buf = ''; wi.up = true; resolve(true); } }
+        else { const n = (buf.match(/^A\r?$/gm) || []).length; if (n) { wi.pending = Math.max(0, wi.pending - n); wi.lastAck = Date.now(); buf = ''; } }
       });
       proc.on('exit', () => { clearTimeout(t); if (wi.proc === proc) { wi.proc = null; wi.ready = null; } resolve(false); });
       proc.on('error', () => { clearTimeout(t); if (wi.proc === proc) { wi.proc = null; wi.ready = null; } resolve(false); });
@@ -1689,7 +1691,9 @@ export function createAgent(opts) {
     return wi.ready;
   }
   async function winSend(line) {
+    if (wi.proc && wi.pending > 0 && Date.now() - wi.lastAck > 4000) { log('remote control: the input helper stopped answering, restarting it'); const old = wi.proc; wi.proc = null; wi.ready = null; wi.pending = 0; try { old.kill(); } catch { /* gone */ } } // (a stuck key press must not block every later click)
     if (!(await winInput()) || !wi.proc) throw new Error('the input helper did not start');
+    wi.pending++; if (wi.pending === 1) wi.lastAck = Date.now();
     wi.proc.stdin.write(line + '\n');
     clearTimeout(wi.idle); wi.idle = setTimeout(() => { try { wi.proc && wi.proc.kill(); } catch { /* gone */ } }, 300000); // not needed for five minutes: closed
   }
