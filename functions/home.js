@@ -2116,7 +2116,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             await dev.ref.update({ [`live_${kind}`]: Date.now() + 25000, viewUntil: Date.now() + 45000 });
             return res.status(200).json({ ok: true, ...(body.ws && relayOn() ? { relay: { url: RELAY_URL.value().replace(/\/+$/, ""), ticket: relayTicket(dev.id, kind, "viewer") } } : {}) });
           }
-          if (action === "live_frame") { // waits (up to a few seconds) for a picture newer than the one you have
+          if (action === "live_frame") { const FRESH_MS = 25000; // a stored picture older than this is not live: showing it would look like a frozen screen // waits (up to a few seconds) for a picture newer than the one you have
             const kind = LIVE_KINDS.includes(body.kind) ? body.kind : ""; const dev = await liveOwner(uid, body.deviceId);
             if (!kind || !dev) return res.status(404).json({ error: "No such computer." });
             const after = Number(body.after) || 0; const until = Date.now() + 7000;
@@ -2124,8 +2124,8 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             let lastDb = 0;
             while (Date.now() < until) {
               const mem = liveMem.get(`${dev.id}_${kind}`);
-              if (mem && mem.seq > after) return res.status(200).json({ seq: mem.seq, image: mem.image, meta: mem.meta });
-              if (Date.now() - lastDb >= Math.max(liveWaitMs, 200)) { lastDb = Date.now(); const best = (await liveFrames(dev.id, kind)).filter((f) => f.seq > after).sort((a, b) => b.seq - a.seq)[0]; if (best) return res.status(200).json({ seq: best.seq, image: best.image, meta: best.meta }); }
+              if (mem && mem.seq > after && Date.now() - mem.seq < FRESH_MS) return res.status(200).json({ seq: mem.seq, image: mem.image, meta: mem.meta });
+              if (Date.now() - lastDb >= Math.max(liveWaitMs, 200)) { lastDb = Date.now(); const best = (await liveFrames(dev.id, kind)).filter((f) => f.seq > after && Date.now() - f.seq < FRESH_MS).sort((a, b) => b.seq - a.seq)[0]; if (best) return res.status(200).json({ seq: best.seq, image: best.image, meta: best.meta }); }
               await new Promise((r) => setTimeout(r, 12));
             }
             return res.status(200).json({ seq: after, none: true });
