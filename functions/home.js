@@ -1359,7 +1359,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
         if (op === "ptr") { const u = Number(a.u), v = Number(a.v); if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return null; o.u = Math.round(u * 10000) / 10000; o.v = Math.round(v * 10000) / 10000; o.button = a.button === "right" ? "right" : "left"; o.n = Number(a.n) === 2 ? 2 : 1; }
         if (op === "move" || op === "down" || op === "up") { const u = Number(a.u), v = Number(a.v); if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return null; o.u = Math.round(u * 10000) / 10000; o.v = Math.round(v * 10000) / 10000; o.button = a.button === "right" ? "right" : "left"; }
         if (op === "monitor") { const i = Number(a.i); if (!Number.isInteger(i) || i < 0 || i > 9) return null; o.i = i; }
-        if (op === "wheel") { const dy = Number(a.dy); if (!isFinite(dy) || !dy) return null; o.dy = Math.max(-3000, Math.min(3000, Math.round(dy))); }
+        if (op === "wheel") { const dy = Number(a.dy); if (!isFinite(dy) || !dy) return null; o.dy = Math.max(-3000, Math.min(3000, Math.round(dy))); if (a.u != null && a.v != null && Number(a.u) >= 0 && Number(a.u) <= 1 && Number(a.v) >= 0 && Number(a.v) <= 1) { o.u = Math.round(Number(a.u) * 10000) / 10000; o.v = Math.round(Number(a.v) * 10000) / 10000; } }
         if (op === "quality") { const l = Number(a.level); if (!(l >= 0 && l <= 3)) return null; o.level = Math.round(l); }
         if (op === "tap") { if (!num(a.x, 0, 20000) || !num(a.y, 0, 20000)) return null; o.x = a.x; o.y = a.y; }
         if (op === "text") { if (typeof a.text !== "string" || !a.text) return null; o.text = clip(a.text, 2000); }
