@@ -104,7 +104,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
     if (!me.moved && Math.hypot(e.clientX - me.sx, e.clientY - me.sy) > 7) { me.moved = true; clearTimeout(hold.current); }
     if (!me.moved) return; const g = padMove.current || {};
     if (pads.current.size >= 2) { // two fingers: scroll
-      g.scrolled = true; g.sy = (g.sy || 0) + dy / pads.current.size; if (Math.abs(g.sy) >= 10) { send({ op: 'wheel', dy: Math.round(-g.sy * 1.6), ...curRef.current }); g.sy = 0; } return;
+      g.scrolled = true; g.sy = (g.sy || 0) + dy / pads.current.size; if (Math.abs(g.sy) >= 10) { send({ op: 'wheel', dy: Math.round(-g.sy * 1.6) }); g.sy = 0; } return;
     }
     if (g.scrolled) return;
     const speed = 1.7 + Math.min(1.8, Math.hypot(dx, dy) / 18); // slow movement is precise, a fast flick covers the screen
@@ -226,8 +226,8 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
           <Tap onClick={() => clickAt('right', 1)} className="shrink-0 rounded-lg bg-white/15 px-4 py-2 font-semibold">Right click</Tap>
           <Tap onClick={() => clickAt('left', 2)} className="shrink-0 rounded-lg bg-white/15 px-3 py-2 font-semibold">Double</Tap>
           <Tap onClick={() => { setDragLock((d) => !d); toast(dragLock ? 'Drag off' : 'Drag on: moving your finger now drags or selects', { duration: 1600 }); }} className={`flex shrink-0 items-center gap-1 rounded-lg px-3 py-2 font-semibold ${dragLock ? 'bg-amber-500 text-black' : 'bg-white/15'}`}><Move size={13} /> Drag</Tap>
-          <Tap onClick={() => send({ op: 'wheel', dy: -420, ...curRef.current })} className="shrink-0 rounded-lg bg-white/15 px-3 py-2 font-semibold">Scroll ↑</Tap>
-          <Tap onClick={() => send({ op: 'wheel', dy: 420, ...curRef.current })} className="shrink-0 rounded-lg bg-white/15 px-3 py-2 font-semibold">Scroll ↓</Tap>
+          <Tap onClick={() => send({ op: 'wheel', dy: -420 })} className="shrink-0 rounded-lg bg-white/15 px-3 py-2 font-semibold">Scroll ↑</Tap>
+          <Tap onClick={() => send({ op: 'wheel', dy: 420 })} className="shrink-0 rounded-lg bg-white/15 px-3 py-2 font-semibold">Scroll ↓</Tap>
         </div>
       )}
       {isScreen && control && (

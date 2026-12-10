@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.37.0';
+export const VERSION = '2.36.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1707,7 +1707,7 @@ export function createAgent(opts) {
         if (op === 'ptr') { const d = await screenDims(); if (!d) return; const [x, y] = abs(d); let n = Number(o.n) === 2 ? 2 : 1; const now = Date.now(); const lc = ctl.lastClick; if (n === 2 && lc && now - lc.t < 450 && Math.hypot(lc.x - x, lc.y - y) < 12) n = 1; /* the first tap already clicked: one more click makes the double */ ctl.lastClick = { t: now, x, y }; await winSend(`C ${x} ${y} ${o.button === 'right' ? 'right' : 'left'} ${n}`); return; }
         if (op === 'move') { const d = await screenDims(); if (!d) return; const [x, y] = abs(d); await winSend(`P ${x} ${y}`); return; }
         if (op === 'down' || op === 'up') { const d = await screenDims(); if (!d) return; const [x, y] = abs(d); await winSend(`P ${x} ${y}`); await winSend(`B ${op} ${o.button === 'right' ? 'right' : 'left'}`); return; }
-        if (op === 'wheel') { const dy = Number(o.dy) || 0; if (!dy) return; if (o.u != null && o.v != null) { const d = await screenDims(); if (d) { const [x, y] = abs(d); await winSend(`P ${x} ${y}`); } } await winSend(`W ${(dy > 0 ? -1 : 1) * 120 * Math.max(1, Math.min(30, Math.round(Math.abs(dy) / 70)))}`); return; }
+        if (op === 'wheel') { const dy = Number(o.dy) || 0; if (!dy) return; await winSend(`W ${(dy > 0 ? -1 : 1) * 120 * Math.max(1, Math.min(30, Math.round(Math.abs(dy) / 70)))}`); return; }
         if (op === 'text') { await winSend('K ' + Buffer.from(String(o.text || '').slice(0, 2000).split(/\r?\n/).map((part) => part.replace(/[+^%~(){}[\]]/g, (c) => `{${c}}`)).join('{ENTER}'), 'utf8').toString('base64')); return; }
         if (op === 'key') { await winSend('K ' + Buffer.from(toSendKeys(String(o.key || 'enter')), 'utf8').toString('base64')); return; }
       } catch (e) { log('remote control (fast path): ' + clip(e.message, 100)); ctl.ack.err = clip(e.message, 100); ctl.ack.t = Date.now(); }
