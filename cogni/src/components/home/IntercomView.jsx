@@ -45,7 +45,7 @@ export default function IntercomView({ device, onClose }) {
     : state === 'reconnecting' ? 'Weak signal. Reconnecting...'
       : state !== 'open' ? 'Connecting...'
         : !peer ? `Waiting for ${device.name} to start its voice link (about 10 seconds the first time)...`
-          : `Connected to ${device.name}${codec ? ` · ${codec === 'opus' ? 'compressed voice (saves data)' : 'plain voice'}` : ''}`;
+          : `Connected to ${device.name}${codec ? ` · ${codec === 'opus' ? 'HD voice' : 'standard voice (this browser cannot do HD)'}` : ''}`;
 
   return createPortal(
     <div className="fixed inset-0 z-[120] flex flex-col bg-[#0d0d12] text-white" role="dialog" aria-label="Voice">
