@@ -341,29 +341,35 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
   };
 
   async function openAiStyle({ name, url, key, models, headers, prompt, mime, b64, timeout, maxTokens, onUsage }) {
-    let lastErr = "";
-    for (const model of [...new Set([lastGood[name], ...models].filter(Boolean))]) {
-      try {
-        const r = await axios.post(url, {
-          model, temperature: 0.2, max_tokens: maxTokens || 1500, ...(name === "openrouter" ? { usage: { include: true } } : {}),
-          messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: `data:${mime};base64,${b64}` } }] }],
-        }, { headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(headers || {}) }, timeout: timeout || 45000 });
-        const text = String((r.data.choices && r.data.choices[0] && r.data.choices[0].message && r.data.choices[0].message.content) || "").trim();
-        if (text) { lastGood[name] = model; if (onUsage) onUsage(name, r.data.usage); return text; }
-        lastErr = `${model}: the model returned nothing`;
-      } catch (err) {
-        const { st, msg } = errText(err);
-        lastErr = `${model}: ${st || ""} ${msg}`.trim();
-        const e = new Error(lastErr); e.status = st;
-        if (st === 404 || (st === 400 && /model|not found|does not exist|not support|image|vision/i.test(msg))) continue; // try the next model name
-        throw e;
+    let lastErr = "", lastSt = 0;
+    const list = [...new Set([lastGood[name], ...models].filter(Boolean))];
+    for (const model of list) {
+      let tokens = maxTokens || 1500;
+      for (let attempt = 0; attempt < 3; attempt++) { // up to 3 tries on this model
+        try {
+          const r = await axios.post(url, {
+            model, temperature: 0.2, max_tokens: tokens, ...(name === "openrouter" ? { usage: { include: true } } : {}),
+            messages: [{ role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: `data:${mime};base64,${b64}` } }] }],
+          }, { headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...(headers || {}) }, timeout: timeout || 40000 });
+          const text = String((r.data.choices && r.data.choices[0] && r.data.choices[0].message && r.data.choices[0].message.content) || "").trim();
+          if (text) { lastGood[name] = model; if (onUsage) onUsage(name, r.data.usage); return text; }
+          lastErr = `${model}: the model returned nothing`; lastSt = 0; break; // empty answer: next model
+        } catch (err) {
+          const { st, msg } = errText(err);
+          lastErr = `${model}: ${st || err.code || ""} ${msg}`.trim(); lastSt = st || 0;
+          // a low balance makes the provider refuse a big answer ("can only afford N tokens"): ask for a smaller one
+          const afford = st === 402 && /afford\D{0,20}(\d+)/i.exec(msg);
+          if (afford && attempt < 2) { const n = Math.floor(Number(afford[1]) * 0.9); if (n >= 120 && n < tokens) { tokens = n; continue; } }
+          if ((st === 429 || st >= 500 || !st) && attempt < 1) { await new Promise((r2) => setTimeout(r2, 700)); continue; } // busy: one quick retry
+          break; // anything else: try the next model instead of giving up
+        }
       }
     }
-    const e = new Error(lastErr || "no answer"); e.status = 0; throw e;
+    const e = new Error(lastErr || "no answer"); e.status = lastSt; throw e;
   }
 
   const VISION_CALLS = {
-    openrouter: (a) => openAiStyle({ ...a, name: "openrouter", url: "https://openrouter.ai/api/v1/chat/completions", key: OPENROUTER_API_KEY.value(), models: [OPENROUTER_VISION_MODEL.value(), "qwen/qwen3-vl-8b-instruct", "qwen/qwen2.5-vl-72b-instruct"], headers: { "HTTP-Referer": "https://www.dwenlite.space", "X-Title": "Dwenlite Home" } }),
+    openrouter: (a) => openAiStyle({ ...a, name: "openrouter", url: "https://openrouter.ai/api/v1/chat/completions", key: OPENROUTER_API_KEY.value(), models: [OPENROUTER_VISION_MODEL.value(), "qwen/qwen3-vl-8b-instruct", "google/gemini-2.5-flash-lite", "google/gemini-2.5-flash", "openai/gpt-4o-mini", "qwen/qwen2.5-vl-72b-instruct"], headers: { "HTTP-Referer": "https://www.dwenlite.space", "X-Title": "Dwenlite Home" } }),
   };
 
   async function vision({ b64, mime, mode, instruction, lang, width, height, meta }) {
@@ -411,7 +417,9 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
         const joined = fails.join(" | ");
         const why = !paidOk ? `The daily picture-reading limit (${Number(VISION_DAILY_MAX.value()) || 1000}) has been reached. It starts again tomorrow, or an admin can raise it.`
           : "The image reader is overloaded right now. Please try again in a little while."; // (no provider details are shown to people; they are in the server log)
-        const e = new Error(why); e.code = "vision_failed"; e.detail = joined || (paidOk ? "No provider answered." : "Daily cap reached."); logger.error("all image models failed", e.detail); throw e;
+        const e = new Error(why); e.code = "vision_failed"; e.detail = joined || (paidOk ? "No provider answered." : "Daily cap reached."); logger.error("all image models failed", e.detail);
+        db.collection("homeUsage").doc("vision_last_failure").set({ at: Date.now(), detail: clip(e.detail, 1500) }).catch(() => {});
+        throw e;
       }
       seen.set(cacheKey, { text, at: Date.now() });
       if (seen.size > 30) seen.delete(seen.keys().next().value);
@@ -1346,9 +1354,11 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
       case "clipboard": { if (a.action === "read") return { action: "read" }; return a.action === "write" && typeof a.text === "string" && a.text && a.text.length <= 100000 ? { action: "write", text: a.text } : null; }
       case "browser_view": {
         const op = String(a.op || "frame");
-        if (!["frame", "tap", "text", "key", "scroll", "back", "forward", "reload", "go", "resize", "ptr", "wheel", "quality"].includes(op)) return null;
+        if (!["frame", "tap", "text", "key", "scroll", "back", "forward", "reload", "go", "resize", "ptr", "wheel", "quality", "move", "down", "up", "monitor"].includes(op)) return null;
         const o = { op };
         if (op === "ptr") { const u = Number(a.u), v = Number(a.v); if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return null; o.u = Math.round(u * 10000) / 10000; o.v = Math.round(v * 10000) / 10000; o.button = a.button === "right" ? "right" : "left"; o.n = Number(a.n) === 2 ? 2 : 1; }
+        if (op === "move" || op === "down" || op === "up") { const u = Number(a.u), v = Number(a.v); if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return null; o.u = Math.round(u * 10000) / 10000; o.v = Math.round(v * 10000) / 10000; o.button = a.button === "right" ? "right" : "left"; }
+        if (op === "monitor") { const i = Number(a.i); if (!Number.isInteger(i) || i < 0 || i > 9) return null; o.i = i; }
         if (op === "wheel") { const dy = Number(a.dy); if (!isFinite(dy) || !dy) return null; o.dy = Math.max(-3000, Math.min(3000, Math.round(dy))); }
         if (op === "quality") { const l = Number(a.level); if (!(l >= 0 && l <= 3)) return null; o.level = Math.round(l); }
         if (op === "tap") { if (!num(a.x, 0, 20000) || !num(a.y, 0, 20000)) return null; o.x = a.x; o.y = a.y; }
@@ -1570,7 +1580,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
               if (!body.same) { // (a "same picture" call only collects what the owner did; the picture already on file stays)
                 const image = typeof body.image === "string" && body.image.length <= 900000 ? body.image : "";
                 const m = body.meta && typeof body.meta === "object" ? body.meta : {};
-                const meta = { open: !!m.open, level: Number.isInteger(m.level) ? m.level : null, editable: !!m.editable, w: Number(m.w) || 0, h: Number(m.h) || 0, url: clip(m.url, 300), title: clip(m.title, 120), error: clip(m.error, 200) };
+                const meta = { open: !!m.open, level: Number.isInteger(m.level) ? m.level : null, editable: !!m.editable, w: Number(m.w) || 0, h: Number(m.h) || 0, url: clip(m.url, 300), title: clip(m.title, 120), error: clip(m.error, 200), mon: Number.isInteger(m.mon) ? m.mon : 0, mons: Array.isArray(m.mons) ? m.mons.slice(0, 8).map((x) => ({ w: Number(x && x.w) || 0, h: Number(x && x.h) || 0, p: x && x.p ? 1 : 0 })) : [] };
                 const seq = Date.now(); const mk = `${ref.id}_${kind}`; const prev = liveMem.get(mk);
                 liveMem.set(mk, { seq, image, meta, saved: prev && seq - prev.saved < 120 ? prev.saved : seq });
                 if (!prev || seq - prev.saved >= 120) await db.collection("homeFrames").doc(`${mk}_${Math.floor(seq / 120) % RING}`).set({ ownerUid: snap.data().ownerUid, seq, image, meta }); // the shared copy is kept at a calmer pace than the fast one

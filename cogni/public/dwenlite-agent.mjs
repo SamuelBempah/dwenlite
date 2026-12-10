@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.33.0';
+export const VERSION = '2.34.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -260,12 +260,14 @@ if ([DwenNative]::IsIconic($h)) { [DwenNative]::ShowWindow($h,9) | Out-Null }
 Write-Output $hit.Title
 `;
 // A continuous picture of the screen: one JPEG per line (base64) until the program is stopped.
-const PS_STREAM = `param([int]$MaxW,[int]$Quality,[int]$Fps)
+const PS_STREAM = `param([int]$MaxW,[int]$Quality,[int]$Fps,[int]$Mon)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 ${PS_DPI}
 [DwenNative]::SetProcessDPIAware() | Out-Null
-$b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$all=[System.Windows.Forms.Screen]::AllScreens
+$scr=if ($Mon -ge 0 -and $Mon -lt $all.Length) { $all[$Mon] } else { [System.Windows.Forms.Screen]::PrimaryScreen }
+$b=$scr.Bounds
 $w=$b.Width; $h=$b.Height
 if ($w -gt $MaxW) { $h=[int]($h*$MaxW/$w); $w=$MaxW }
 $bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height
@@ -391,6 +393,8 @@ for ($i=0; $i -lt $Count; $i++) { [DwenNative]::mouse_event($d,0,0,0,[UIntPtr]::
 const PS_INPUT = `${PS_DPI}
 Add-Type -AssemblyName System.Windows.Forms
 $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+function Send-Mons { $i=0; $parts=foreach ($s in [System.Windows.Forms.Screen]::AllScreens) { "$i,$($s.Bounds.X),$($s.Bounds.Y),$($s.Bounds.Width),$($s.Bounds.Height),$(if ($s.Primary) {1} else {0})"; $i++ }; [Console]::Out.WriteLine("MONS " + ($parts -join ';')); [Console]::Out.Flush() }
+Send-Mons
 [Console]::Out.WriteLine("D $($b.Width) $($b.Height)"); [Console]::Out.Flush()
 while ($true) {
   $line=[Console]::In.ReadLine()
@@ -402,6 +406,11 @@ while ($true) {
       Start-Sleep -Milliseconds 25
       if ($p[3] -eq 'right') { $d=0x0008; $u=0x0010 } else { $d=0x0002; $u=0x0004 }
       for ($i=0; $i -lt [int]$p[4]; $i++) { [DwenNative]::mouse_event($d,0,0,0,[UIntPtr]::Zero); [DwenNative]::mouse_event($u,0,0,0,[UIntPtr]::Zero); if ($i -lt [int]$p[4]-1) { Start-Sleep -Milliseconds 40 } }
+    } elseif ($p[0] -eq 'P') {
+      [DwenNative]::SetCursorPos([int]$p[1],[int]$p[2]) | Out-Null
+    } elseif ($p[0] -eq 'B') {
+      if ($p[2] -eq 'right') { $f=$(if ($p[1] -eq 'down') {0x0008} else {0x0010}) } else { $f=$(if ($p[1] -eq 'down') {0x0002} else {0x0004}) }
+      [DwenNative]::mouse_event($f,0,0,0,[UIntPtr]::Zero)
     } elseif ($p[0] -eq 'W') {
       $a=[BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$p[1]),0)
       [DwenNative]::mouse_event(0x0800,0,0,$a,[UIntPtr]::Zero)
@@ -1569,18 +1578,18 @@ export function createAgent(opts) {
       try {
         const startPs = () => { // the Windows screen grabber; started again with new settings when the quality step changes
           try { st.proc && st.proc.kill(); } catch { /* gone */ }
-          const lv = LEVELS[levelOf(st, viewers[kind].size > 0)]; st.procLevel = levelOf(st, viewers[kind].size > 0);
+          const lv = LEVELS[levelOf(st, viewers[kind].size > 0)]; st.procLevel = levelOf(st, viewers[kind].size > 0); st.procMon = monIndex(); st.lastLine = '';
           const file = psFile('stream', PS_STREAM);
-          const proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, '-MaxW', String(lv.w), '-Quality', String(lv.q), '-Fps', String(lv.fps)], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+          const proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, '-MaxW', String(lv.w), '-Quality', String(lv.q), '-Fps', String(lv.fps), '-Mon', String(monIndex())], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
           st.proc = proc;
-          let buf = ''; proc.stdout.on('data', (d) => { if (st.proc !== proc) return; buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line.length > 200 && line !== st.lastLine) { st.lastLine = line; st.latest = { image: line, meta: { open: true, level: st.procLevel }, n: ++st.seq }; } } if (buf.length > 3000000) buf = ''; }); // (a picture identical to the last one is not sent again)
+          let buf = ''; proc.stdout.on('data', (d) => { if (st.proc !== proc) return; buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (line.length > 200 && line !== st.lastLine) { st.lastLine = line; st.latest = { image: line, meta: { open: true, level: st.procLevel, mon: st.procMon, mons: (wi.mons || []).map((q) => ({ w: q.w, h: q.h, p: q.p ? 1 : 0 })) }, n: ++st.seq }; } } if (buf.length > 3000000) buf = ''; }); // (a picture identical to the last one is not sent again)
           proc.on('exit', () => { if (!st.stopped && st.proc === proc) st.latest = { image: '', meta: { open: false }, n: ++st.seq }; });
         };
-        if (kind === 'screen' && IS_WIN) startPs();
+        if (kind === 'screen' && IS_WIN) { if (wi.proc) { try { wi.proc.kill(); } catch { /* gone */ } wi.proc = null; wi.ready = null; } await winInput().catch(() => false); startPs(); } // (the input helper is restarted so a screen plugged in since is noticed)
         while (!st.stopped) {
           const t0 = Date.now();
           st.hi = viewers[kind].size > 0; const want = levelOf(st, st.hi); const lv = LEVELS[want];
-          if (kind === 'screen' && IS_WIN && st.procLevel !== want) startPs();
+          if (kind === 'screen' && IS_WIN && (st.procLevel !== want || st.procMon !== monIndex())) startPs();
           if (kind === 'browser') {
             if (sc && (!browser.isOpen() || scHi !== want)) { try { sc(); } catch { /* gone */ } sc = null; }
             if (!sc && browser.isOpen()) { try { scHi = want; sc = await browser.screencast((f) => { st.latest = { image: f.data, meta: { open: true, w: Math.round(f.metadata.deviceWidth) || 1280, h: Math.round(f.metadata.deviceHeight) || 900, level: want, ...(info || {}) }, n: ++st.seq }; }, { quality: lv.bq, maxWidth: lv.bw, maxHeight: lv.bw }); } catch { sc = null; } }
@@ -1648,15 +1657,21 @@ export function createAgent(opts) {
   }
   const relayOpen = (kind) => { const r = relays.get(kind); return r && r.ws && r.ws.open ? r : null; };
   // ---- what the owner does in a live view: on the browser it goes to the browser; on the screen it is real mouse and keyboard on this computer ----
-  const ctl = { chain: Promise.resolve(), dims: null, at: 0 };
-  const wi = { proc: null, ready: null, dims: null, idle: null };
+  const ctl = { chain: Promise.resolve(), dims: null, at: 0, moveQ: null, lastClick: null };
+  const wi = { proc: null, ready: null, dims: null, idle: null, mons: null, mon: -1 }; // mon: which screen is shown and controlled (-1 = the main one)
+  const monIndex = () => { const L = wi.mons || []; if (wi.mon >= 0 && wi.mon < L.length) return wi.mon; const p = L.findIndex((q) => q.p); return p >= 0 ? p : 0; };
   function winInput() { // the always-running input helper (Windows)
     if (wi.proc && wi.ready) return wi.ready;
     const proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psFile('input', PS_INPUT)], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
     wi.proc = proc; proc.stdin.on('error', () => {});
     wi.ready = new Promise((resolve) => {
       let buf = ''; const t = setTimeout(() => resolve(false), 9000);
-      proc.stdout.on('data', (d) => { buf += d; const m = /D (\d+) (\d+)/.exec(buf); if (m) { wi.dims = { w: Number(m[1]), h: Number(m[2]) }; clearTimeout(t); buf = ''; resolve(true); } });
+      proc.stdout.on('data', (d) => {
+        buf += d;
+        const mm = /MONS ([^\r\n]+)/.exec(buf);
+        if (mm) wi.mons = mm[1].trim().split(';').map((q) => { const a = q.split(',').map(Number); return { i: a[0], x: a[1], y: a[2], w: a[3], h: a[4], p: a[5] === 1 }; }).filter((q) => q.w > 0 && q.h > 0);
+        const m = /D (\d+) (\d+)/.exec(buf); if (m) { wi.dims = { w: Number(m[1]), h: Number(m[2]) }; clearTimeout(t); buf = ''; resolve(true); }
+      });
       proc.on('exit', () => { clearTimeout(t); if (wi.proc === proc) { wi.proc = null; wi.ready = null; } resolve(false); });
       proc.on('error', () => { clearTimeout(t); if (wi.proc === proc) { wi.proc = null; wi.ready = null; } resolve(false); });
     });
@@ -1668,7 +1683,7 @@ export function createAgent(opts) {
     clearTimeout(wi.idle); wi.idle = setTimeout(() => { try { wi.proc && wi.proc.kill(); } catch { /* gone */ } }, 300000); // not needed for five minutes: closed
   }
   async function screenDims() { // the real screen size, found with one quick (unread) screenshot and remembered for a minute
-    if (IS_WIN && await winInput().catch(() => false) && wi.dims) return wi.dims;
+    if (IS_WIN && await winInput().catch(() => false) && wi.dims) { const q = wi.mons && wi.mons[monIndex()]; return q ? { w: q.w, h: q.h, x: q.x, y: q.y } : { ...wi.dims, x: 0, y: 0 }; }
     if (ctl.dims && Date.now() - ctl.at < 60000) return ctl.dims;
     const keep = lastShot; try { await actions.screenshot({ look: 'live', novision: true }); const d = lastShot ? { w: lastShot.screenW, h: lastShot.screenH } : null; if (d) { ctl.dims = d; ctl.at = Date.now(); } return ctl.dims; } finally { lastShot = keep; }
   }
@@ -1677,12 +1692,16 @@ export function createAgent(opts) {
     const op = String(o.op);
     if (IS_WIN) { // fast path: one line to the always-running helper
       try {
-        if (op === 'ptr') { const d = await screenDims(); if (!d) return; await winSend(`C ${Math.round(Math.max(0, Math.min(1, Number(o.u) || 0)) * (d.w - 1))} ${Math.round(Math.max(0, Math.min(1, Number(o.v) || 0)) * (d.h - 1))} ${o.button === 'right' ? 'right' : 'left'} ${Number(o.n) === 2 ? 2 : 1}`); return; }
+        const abs = (d) => [d.x + Math.round(Math.max(0, Math.min(1, Number(o.u) || 0)) * (d.w - 1)), d.y + Math.round(Math.max(0, Math.min(1, Number(o.v) || 0)) * (d.h - 1))];
+        if (op === 'ptr') { const d = await screenDims(); if (!d) return; const [x, y] = abs(d); let n = Number(o.n) === 2 ? 2 : 1; const now = Date.now(); const lc = ctl.lastClick; if (n === 2 && lc && now - lc.t < 450 && Math.hypot(lc.x - x, lc.y - y) < 12) n = 1; /* the first tap already clicked: one more click makes the double */ ctl.lastClick = { t: now, x, y }; await winSend(`C ${x} ${y} ${o.button === 'right' ? 'right' : 'left'} ${n}`); return; }
+        if (op === 'move') { const d = await screenDims(); if (!d) return; const [x, y] = abs(d); await winSend(`P ${x} ${y}`); return; }
+        if (op === 'down' || op === 'up') { const d = await screenDims(); if (!d) return; const [x, y] = abs(d); await winSend(`P ${x} ${y}`); await winSend(`B ${op} ${o.button === 'right' ? 'right' : 'left'}`); return; }
         if (op === 'wheel') { const dy = Number(o.dy) || 0; if (!dy) return; await winSend(`W ${(dy > 0 ? -1 : 1) * 120 * Math.max(1, Math.min(30, Math.round(Math.abs(dy) / 70)))}`); return; }
         if (op === 'text') { await winSend('K ' + Buffer.from(String(o.text || '').slice(0, 2000).split(/\r?\n/).map((part) => part.replace(/[+^%~(){}[\]]/g, (c) => `{${c}}`)).join('{ENTER}'), 'utf8').toString('base64')); return; }
         if (op === 'key') { await winSend('K ' + Buffer.from(toSendKeys(String(o.key || 'enter')), 'utf8').toString('base64')); return; }
       } catch (e) { log('remote control (fast path): ' + clip(e.message, 100)); }
     }
+    if (op === 'move' || op === 'down' || op === 'up') return; // (needs the fast path)
     if (op === 'ptr') {
       const d = await screenDims(); if (!d) return;
       const keep = lastShot; lastShot = { shotW: d.w, shotH: d.h, screenW: d.w, screenH: d.h, offX: 0, offY: 0 };
@@ -1693,13 +1712,16 @@ export function createAgent(opts) {
     } else if (op === 'text') await actions.type_text({ text: String(o.text || '').slice(0, 2000) });
     else if (op === 'key') await actions.press_key({ keys: String(o.key || 'enter') });
   }
-  function screenInput(o) { ctl.chain = ctl.chain.then(() => doScreenInput(o)).catch((e) => log('remote control: ' + clip(e.message, 140))); return ctl.chain; }
+  function screenInput(o) {
+    if (o.op === 'move') { if (ctl.moveQ) { ctl.moveQ.o = o; return ctl.chain; } const q = { o }; ctl.moveQ = q; ctl.chain = ctl.chain.then(() => { ctl.moveQ = null; return doScreenInput(q.o); }).catch((e) => log('remote control: ' + clip(e.message, 140))); return ctl.chain; } // (only the newest cursor position is worth sending)
+    ctl.chain = ctl.chain.then(() => doScreenInput(o)).catch((e) => log('remote control: ' + clip(e.message, 140))); return ctl.chain; }
   async function liveOps(kind, ops) {
     const list = []; // wheel turns that arrive together are added up
     for (const o of ops) { const last = list[list.length - 1]; if (o && o.op === 'wheel' && last && last.op === 'wheel') last.dy = (Number(last.dy) || 0) + (Number(o.dy) || 0); else if (o) list.push({ ...o }); }
     for (const o of list) {
       try {
         if (o.op === 'quality') { const st = streams.get(kind); if (st) st.level = Math.max(0, Math.min(LEVELS.length - 1, Math.round(Number(o.level)))); continue; }
+        if (o.op === 'monitor') { if (kind === 'screen' && IS_WIN) { const n = Math.round(Number(o.i)); if (Number.isInteger(n) && n >= 0 && wi.mons && n < wi.mons.length && n !== monIndex()) { wi.mon = n; log(`live view: showing screen ${n + 1} of ${wi.mons.length}`); } } continue; }
         if (kind === 'screen') screenInput(o); else await browser.input(o);
       } catch (e) { log('live input failed: ' + clip(e.message, 120)); }
     }
@@ -1753,7 +1775,7 @@ export function createAgent(opts) {
       }
       if (req.method === 'POST' && u.pathname === '/input') {
         let b = ''; req.on('data', (c) => { b += c; if (b.length > 20000) req.destroy(); });
-        req.on('end', async () => { try { const op = JSON.parse(b || '{}'); const kind = u.searchParams.get('kind') === 'screen' ? 'screen' : 'browser'; if (!['tap', 'text', 'key', 'scroll', 'back', 'forward', 'reload', 'go', 'resize', 'ptr', 'wheel', 'quality'].includes(op.op)) return json(400, { error: 'No.' }); await liveOps(kind, [op]); json(200, { ok: true }); } catch (e) { json(500, { error: String(e.message).slice(0, 120) }); } });
+        req.on('end', async () => { try { const op = JSON.parse(b || '{}'); const kind = u.searchParams.get('kind') === 'screen' ? 'screen' : 'browser'; if (!['tap', 'text', 'key', 'scroll', 'back', 'forward', 'reload', 'go', 'resize', 'ptr', 'wheel', 'quality', 'move', 'down', 'up', 'monitor'].includes(op.op)) return json(400, { error: 'No.' }); await liveOps(kind, [op]); json(200, { ok: true }); } catch (e) { json(500, { error: String(e.message).slice(0, 120) }); } });
         return;
       }
       json(404, { error: 'No.' });
