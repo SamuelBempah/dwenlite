@@ -167,13 +167,15 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
   const monNow = frame && Number.isInteger(frame.mon) ? frame.mon : 0;
   const nextMon = () => { if (!mons) return; const i = (monNow + 1) % mons.length; send({ op: 'monitor', i }); setCursor(0.5, 0.5); toast(`Showing screen ${i + 1} of ${mons.length}`, { duration: 1500 }); };
   useEffect(() => { dragLockRef.current = dragLock; }, [dragLock]);
+  const ackErr = frame && frame.ack && frame.ack.err ? frame.ack.err : '';
+  const ackN = frame && frame.ack ? frame.ack.n : 0;
   const showing = frame && frame.open && (frame.image || frame.src);
   const pp = usePad && showing ? pic() : null;
   return createPortal(
     <div className="fixed inset-0 z-[120] flex flex-col bg-black" role="dialog" aria-label={isScreen ? 'Screen' : 'Browser'}>
       {isScreen ? (
         <div className="flex items-center gap-2 border-b border-white/10 bg-[#1a1a22] px-3 py-2 text-white">
-          <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{device.name}</p><p className="truncate text-[11px] text-slate-400">Screen{diag ? ` · ${diag}` : ''}</p></div>
+          <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{device.name}</p><p className="truncate text-[11px] text-slate-400">Screen{diag ? ` · ${diag}` : ''}{control ? (ackErr ? ' · ⚠ ' + ackErr : ackN ? ` · PC got ${ackN} inputs` : ' · PC has not received any input yet') : ''}</p></div>
           {control && <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold tracking-wide">CONTROL</span>}
           {showing && <span className="flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold tracking-wide"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> LIVE</span>}
           <Tap onClick={turnControl} aria-label="Control this computer" className={`flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-semibold ${control ? 'bg-emerald-600 text-white' : 'bg-white/10 text-slate-200 hover:bg-white/20'}`}><MousePointerClick size={14} /> {control ? 'Controlling' : 'Control'}</Tap>

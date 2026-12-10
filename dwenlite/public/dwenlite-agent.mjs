@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.35.0';
+export const VERSION = '2.36.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1611,14 +1611,14 @@ export function createAgent(opts) {
           // straight to viewers on this computer or network: every new picture
           if (viewers[kind].size && st.latest && (st.latest.n !== st.sentLocal || t0 - st.lastLocal > 2000)) {
             st.sentLocal = st.latest.n; st.lastLocal = t0;
-            const payload = `data: ${JSON.stringify({ seq: t0, image: st.latest.image, meta: st.latest.meta })}\n\n`;
+            const payload = `data: ${JSON.stringify({ seq: t0, image: st.latest.image, meta: withAck(st.latest.meta) })}\n\n`;
             for (const r of viewers[kind]) { if (!r.writableNeedDrain) { try { r.write(payload); } catch { viewers[kind].delete(r); } } }
           }
           // through the relay (a phone away from home): the newest picture, with a couple in flight at once
           // over the relay: one continuous stream, newest picture only, skipped (never queued) while the connection is still busy with the last one
           const rl = relayOpen(kind);
           if (rl && rl.viewers > 0 && st.latest && st.latest.image && (st.latest.n !== st.sentRelay || st.relayGen !== rl.gen) && t0 - (st.lastRelay || 0) >= lv.gap && rl.ws.buffered < 250000) {
-            const metaJson = JSON.stringify({ t: 'meta', meta: st.latest.meta });
+            const metaJson = JSON.stringify({ t: 'meta', meta: withAck(st.latest.meta) });
             if (metaJson !== st.relayMeta || st.relayGen !== rl.gen) { st.relayMeta = metaJson; rl.ws.send(metaJson); }
             rl.ws.send(Buffer.from(st.latest.image, 'base64')); st.sentRelay = st.latest.n; st.relayGen = rl.gen; st.lastRelay = t0;
           } else if (rl && rl.viewers > 0 && st.latest && st.latest.n !== st.sentRelay && rl.ws.buffered >= 250000) st.skips = (st.skips || 0) + 1; // the connection from this computer is still busy with the last picture
@@ -1632,7 +1632,7 @@ export function createAgent(opts) {
             if (fresh ? t0 - st.lastSend >= (st.hi ? 0 : lv.gap) : (!st.sameBusy && t0 - st.lastSend > 60)) { // a new picture, or (when nothing changed) a tiny check-in so the owner's taps and typing are picked up quickly
               const same = !fresh && t0 - (st.lastFull || 0) < 10000;
               st.sentCloud = st.latest.n; st.lastSend = t0; if (!same) st.lastFull = t0; st.inflight++; if (same) st.sameBusy = true;
-              api('agent_frame', same ? { kind, same: true } : { kind, image: st.latest.image, meta: st.latest.meta }).then(async (r) => {
+              api('agent_frame', same ? { kind, same: true } : { kind, image: st.latest.image, meta: withAck(st.latest.meta) }).then(async (r) => {
                 if (!r || r.live === false) { cloudLive.delete(kind); return; }
                 if (Array.isArray(r.ops)) await liveOps(kind, r.ops);
               }).catch((e) => { if (e.fatal) stopAll(); else st.hold = Date.now() + 500; }).finally(() => { st.inflight--; if (same) st.sameBusy = false; });
@@ -1667,7 +1667,8 @@ export function createAgent(opts) {
   }
   const relayOpen = (kind) => { const r = relays.get(kind); return r && r.ws && r.ws.open ? r : null; };
   // ---- what the owner does in a live view: on the browser it goes to the browser; on the screen it is real mouse and keyboard on this computer ----
-  const ctl = { chain: Promise.resolve(), dims: null, at: 0, moveQ: null, lastClick: null };
+  const ctl = { chain: Promise.resolve(), dims: null, at: 0, moveQ: null, lastClick: null, ack: { n: 0, op: '', err: '', t: 0 } };
+  const withAck = (m) => (m && m.open && ctl.ack.n + (ctl.ack.err ? 1 : 0) > 0 ? { ...m, ack: { n: ctl.ack.n, op: ctl.ack.op, err: Date.now() - ctl.ack.t < 20000 ? ctl.ack.err : '' } } : m); // (what this computer has done with the owner's taps, shown on their phone)
   const wi = { proc: null, ready: null, dims: null, idle: null, mons: null, mon: -1 }; // mon: which screen is shown and controlled (-1 = the main one)
   const monIndex = () => { const L = wi.mons || []; if (wi.mon >= 0 && wi.mon < L.length) return wi.mon; const p = L.findIndex((q) => q.p); return p >= 0 ? p : 0; };
   function winInput() { // the always-running input helper (Windows)
@@ -1698,8 +1699,8 @@ export function createAgent(opts) {
     const keep = lastShot; try { await actions.screenshot({ look: 'live', novision: true }); const d = lastShot ? { w: lastShot.screenW, h: lastShot.screenH } : null; if (d) { ctl.dims = d; ctl.at = Date.now(); } return ctl.dims; } finally { lastShot = keep; }
   }
   async function doScreenInput(o) {
-    if (!opts.gui || state.locked) return; // needs the screen and keyboard permission, and an unlocked screen
-    const op = String(o.op);
+    if (!opts.gui || state.locked) { ctl.ack.err = !opts.gui ? 'Screen and keyboard control is turned off for this computer.' : 'The computer is locked.'; ctl.ack.t = Date.now(); return; } // needs the screen and keyboard permission, and an unlocked screen
+    const op = String(o.op); ctl.ack.n++; ctl.ack.op = op;
     if (IS_WIN) { // fast path: one line to the always-running helper
       try {
         const abs = (d) => [d.x + Math.round(Math.max(0, Math.min(1, Number(o.u) || 0)) * (d.w - 1)), d.y + Math.round(Math.max(0, Math.min(1, Number(o.v) || 0)) * (d.h - 1))];
@@ -1709,7 +1710,7 @@ export function createAgent(opts) {
         if (op === 'wheel') { const dy = Number(o.dy) || 0; if (!dy) return; await winSend(`W ${(dy > 0 ? -1 : 1) * 120 * Math.max(1, Math.min(30, Math.round(Math.abs(dy) / 70)))}`); return; }
         if (op === 'text') { await winSend('K ' + Buffer.from(String(o.text || '').slice(0, 2000).split(/\r?\n/).map((part) => part.replace(/[+^%~(){}[\]]/g, (c) => `{${c}}`)).join('{ENTER}'), 'utf8').toString('base64')); return; }
         if (op === 'key') { await winSend('K ' + Buffer.from(toSendKeys(String(o.key || 'enter')), 'utf8').toString('base64')); return; }
-      } catch (e) { log('remote control (fast path): ' + clip(e.message, 100)); }
+      } catch (e) { log('remote control (fast path): ' + clip(e.message, 100)); ctl.ack.err = clip(e.message, 100); ctl.ack.t = Date.now(); }
     }
     if (op === 'move' || op === 'down' || op === 'up') return; // (needs the fast path)
     if (op === 'ptr') {
