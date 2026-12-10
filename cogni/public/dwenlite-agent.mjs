@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.34.0';
+export const VERSION = '2.35.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -172,6 +172,7 @@ const PS_DPI = `Add-Type @"
 using System; using System.Runtime.InteropServices;
 public class DwenNative {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, uint d, UIntPtr e);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr e);
@@ -184,7 +185,7 @@ public class DwenNative {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
 }
 "@
-[DwenNative]::SetProcessDPIAware() | Out-Null
+try { if (-not [DwenNative]::SetProcessDpiAwarenessContext([IntPtr](-4))) { [DwenNative]::SetProcessDPIAware() | Out-Null } } catch { [DwenNative]::SetProcessDPIAware() | Out-Null }
 `;
 const PS_FIND = `Add-Type @"
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
@@ -264,7 +265,15 @@ const PS_STREAM = `param([int]$MaxW,[int]$Quality,[int]$Fps,[int]$Mon)
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 ${PS_DPI}
-[DwenNative]::SetProcessDPIAware() | Out-Null
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+[StructLayout(LayoutKind.Sequential)] public struct DwenPt { public int x, y; }
+[StructLayout(LayoutKind.Sequential)] public struct DwenCi { public int cbSize; public int flags; public IntPtr hCursor; public DwenPt pt; }
+public class DwenCur {
+  [DllImport("user32.dll")] public static extern bool GetCursorInfo(ref DwenCi p);
+  [DllImport("user32.dll")] public static extern bool DrawIconEx(IntPtr hdc, int x, int y, IntPtr h, int cx, int cy, int step, IntPtr bg, int flags);
+}
+"@
 $all=[System.Windows.Forms.Screen]::AllScreens
 $scr=if ($Mon -ge 0 -and $Mon -lt $all.Length) { $all[$Mon] } else { [System.Windows.Forms.Screen]::PrimaryScreen }
 $b=$scr.Bounds
@@ -285,6 +294,7 @@ $sw=[System.Diagnostics.Stopwatch]::new()
 while ($true) {
   $sw.Restart()
   $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)
+  try { $ci=New-Object DwenCi; $ci.cbSize=[System.Runtime.InteropServices.Marshal]::SizeOf($ci); if ([DwenCur]::GetCursorInfo([ref]$ci) -and ($ci.flags -band 1)) { $hdc=$g.GetHdc(); [DwenCur]::DrawIconEx($hdc,$ci.pt.x-$b.X,$ci.pt.y-$b.Y,$ci.hCursor,0,0,0,[IntPtr]::Zero,3) | Out-Null; $g.ReleaseHdc($hdc) } } catch { }
   $g2.DrawImage($bmp,0,0,$w,$h)
   $ms.SetLength(0)
   $small.Save($ms,$enc,$ep)
