@@ -174,8 +174,8 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
   return createPortal(
     <div className="fixed inset-0 z-[120] flex flex-col bg-black" role="dialog" aria-label={isScreen ? 'Screen' : 'Browser'}>
       {isScreen ? (
-        <div className="flex items-center gap-2 border-b border-white/10 bg-[#1a1a22] px-3 py-2 text-white">
-          <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{device.name}</p><p className="truncate text-[11px] text-slate-400">Screen{diag ? ` · ${diag}` : ''}{control ? (ackErr ? ' · ⚠ ' + ackErr : ackN ? ` · PC got ${ackN} inputs` : ' · PC has not received any input yet') : ''}</p></div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-white/10 bg-[#1a1a22] px-3 py-2 text-white">
+          <div className="min-w-0 flex-1 basis-32"><p className="truncate text-sm font-semibold">{device.name}</p><p className="truncate text-[11px] text-slate-400">Screen{diag ? ` · ${diag}` : ''}{control ? (ackErr ? ' · ⚠ ' + ackErr : ackN ? ` · PC got ${ackN} inputs` : ' · PC has not received any input yet') : ''}</p></div>
           {control && <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold tracking-wide">CONTROL</span>}
           {showing && <span className="flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold tracking-wide"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" /> LIVE</span>}
           <Tap onClick={turnControl} aria-label="Control this computer" className={`flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-semibold ${control ? 'bg-emerald-600 text-white' : 'bg-white/10 text-slate-200 hover:bg-white/20'}`}><MousePointerClick size={14} /> {control ? 'Controlling' : 'Control'}</Tap>
@@ -221,7 +221,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
         {(!isScreen || control) && <textarea ref={typeRef} defaultValue={SENT} onKeyDown={onKeyDown} onInput={onInput} onPaste={onPaste} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={onCompEnd} aria-label="Type into the page" autoCapitalize="off" autoCorrect="off" spellCheck={false} className="pointer-events-none absolute bottom-0 left-0 h-6 w-6 opacity-0" />}
       </div>
       {usePad && (
-        <div className="flex gap-1.5 overflow-x-auto border-t border-white/10 bg-[#1a1a22] px-2 pt-1.5 text-xs text-white">
+        <div className="flex flex-wrap gap-1.5 border-t border-white/10 bg-[#1a1a22] px-2 pt-1.5 text-xs text-white">
           <Tap onClick={() => clickAt('left', 1)} className="shrink-0 rounded-lg bg-violet-600 px-4 py-2 font-semibold">Left click</Tap>
           <Tap onClick={() => clickAt('right', 1)} className="shrink-0 rounded-lg bg-white/15 px-4 py-2 font-semibold">Right click</Tap>
           <Tap onClick={() => clickAt('left', 2)} className="shrink-0 rounded-lg bg-white/15 px-3 py-2 font-semibold">Double</Tap>
@@ -231,11 +231,11 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
         </div>
       )}
       {isScreen && control && (
-        <div className="flex gap-1.5 overflow-x-auto border-t border-white/10 bg-[#1a1a22] px-2 py-1.5 text-xs text-white">
+        <div className="flex flex-wrap gap-1.5 border-t border-white/10 bg-[#1a1a22] px-2 py-1.5 text-xs text-white">
           {[['Esc', 'escape'], ['Tab', 'tab'], ['Enter', 'enter'], ['⌫', 'backspace'], ['Del', 'delete'], ['←', 'left'], ['↑', 'up'], ['↓', 'down'], ['→', 'right'], ['Ctrl+A', 'ctrl+a'], ['Ctrl+C', 'ctrl+c'], ['Ctrl+V', 'ctrl+v'], ['Ctrl+Z', 'ctrl+z'], ['Ctrl+S', 'ctrl+s'], ['F5', 'f5']].map(([l, k]) => (
             <Tap key={k} onClick={() => send({ op: 'key', key: k })} className="shrink-0 rounded-lg bg-white/10 px-2.5 py-1.5 font-semibold hover:bg-white/20">{l}</Tap>
           ))}
-          <span className="ml-1 shrink-0 self-center text-[10px] text-slate-500">{pad ? 'Slide = move the pointer · tap = click · tap and slide = drag · two fingers = scroll · hold = right-click' : 'Tap = click · tap twice = double-click · hold = right-click · drag = scroll'}</span>
+          <span className="ml-1 hidden shrink-0 self-center text-[10px] text-slate-500 sm:inline">{pad ? 'Slide = move the pointer · tap = click · tap and slide = drag · two fingers = scroll · hold = right-click' : 'Tap = click · tap twice = double-click · hold = right-click · drag = scroll'}</span>
         </div>
       )}
     </div>, document.body);
