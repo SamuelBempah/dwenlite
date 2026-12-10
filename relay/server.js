@@ -32,12 +32,19 @@ export function createRelay({ secret = SECRET } = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME, perMessageDeflate: false });
   server.on('upgrade', (req, socket, head) => {
     const u = new URL(req.url, 'http://x'); const t = verify(u.searchParams.get('ticket'), secret);
-    if (!t || u.pathname !== '/ws') { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); return socket.destroy(); }
+    if (!t || u.pathname !== '/ws') {
+      let why = 'bad signature (the relay secret here differs from the one the cloud signs with)'; // (no ticket contents are logged)
+      try { const [b, sg] = String(u.searchParams.get('ticket') || '').split('.'); if (!b) why = 'no ticket'; else { const want = crypto.createHmac('sha256', secret).update(b).digest('base64url'); if (sg === want) { const x = JSON.parse(Buffer.from(b, 'base64url').toString('utf8')); why = x.exp > Date.now() ? 'bad ticket fields' : `expired ${Math.round((Date.now() - x.exp) / 1000)} s ago (the clocks differ, or the ticket was old)`; } } } catch { why = 'unreadable ticket'; }
+      if (u.pathname !== '/ws') why = 'wrong path'; if (!secret) why = 'RELAY_SECRET is not set on the relay';
+      console.log(`refused connection: ${why}`);
+      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); return socket.destroy();
+    }
     wss.handleUpgrade(req, socket, head, (ws) => attach(ws, t));
   });
   const send = (ws, data, opts) => { try { if (ws.readyState === 1) ws.send(data, opts); } catch { /* gone */ } };
   function attach(ws, t) {
     const id = `${t.d}:${t.k}`; const r = room(id);
+    const tag = `${String(t.d).slice(0, 6)}:${t.k}:${t.r}`; console.log(`connected ${tag}`); ws.on('close', (c) => console.log(`closed ${tag} (${c})`));
     ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; });
     if (t.r === 'helper') {
       if (r.helper && r.helper !== ws) { try { r.helper.close(4000, 'replaced'); } catch { /* gone */ } }
