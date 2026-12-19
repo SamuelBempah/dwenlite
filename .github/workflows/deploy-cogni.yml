@@ -17,6 +17,29 @@ jobs:
           node-version: 22
       - run: npm ci
         working-directory: functions
+      - name: Rebuild functions/.env from the values already live on the deployed functions
+        env:
+          SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          EXTRA_ENV: ${{ secrets.FUNCTIONS_ENV }}
+        run: |
+          printf '%s' "$SA_JSON" > "$RUNNER_TEMP/sa.json"
+          gcloud auth activate-service-account --key-file "$RUNNER_TEMP/sa.json" --quiet
+          gcloud functions list --v2 --project leumas-decipher-softwares --format=json > "$RUNNER_TEMP/fns.json" || echo '[]' > "$RUNNER_TEMP/fns.json"
+          python3 - <<'PY'
+          import json, os
+          want = "ADMIN_EMAILS GOOGLE_CLIENT_ID GOOGLE_CLIENT_SECRET OPENROUTER_API_KEY OPENROUTER_VISION_MODEL CHAT_MODEL RELAY_URL RELAY_SECRET VISION_DAILY_MAX".split()
+          found = {}
+          for f in json.load(open(os.environ["RUNNER_TEMP"] + "/fns.json")):
+              for k, v in ((f.get("serviceConfig") or {}).get("environmentVariables") or {}).items():
+                  if k in want and k not in found: found[k] = v
+          lines = [f"{k}={json.dumps(v)}" for k, v in found.items()]
+          extra = os.environ.get("EXTRA_ENV", "").strip()
+          if extra: lines.append(extra)
+          open("env.new", "w").write("\n".join(lines) + "\n")
+          print("recovered:", ", ".join(found) or "none", "| missing:", ", ".join(k for k in want if k not in found) or "none")
+          PY
+          cp env.new .env
+        working-directory: functions
       - name: Deploy Firebase functions
         env:
           SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
