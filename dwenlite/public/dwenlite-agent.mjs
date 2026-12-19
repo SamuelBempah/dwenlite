@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.40.0';
+export const VERSION = '2.42.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -708,6 +708,7 @@ const EDIT_CMDS = { a: 'selectAll', c: 'copy', v: 'paste', x: 'cut', z: 'undo', 
 
 export function createBrowser({ root, api, log, see }) {
   let proc = null; let browserWs = null; let page = null; let visible = false;
+  let attached = false; let ownTab = ''; // attached: the assistant works in the owner's MAIN browser (a normal visible window kept open, with a debugging port) in a tab of its own, so there is no browser start-up for each task
   const profile = path.join(root, '.browser-profile');
 
   async function httpJson(port, p, method = 'GET') {
@@ -739,17 +740,37 @@ export function createBrowser({ root, api, log, see }) {
   }
 
   let portCache = 0;
+  // ---- the main browser: any Chrome, Edge or Brave that has a debugging port open (9222, or DWENLITE_BROWSER_PORT). Chrome only allows that with its own profile folder, so Dwenlite keeps one for it. ----
+  const probe = async (port) => { try { const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(700) }); if (!r.ok) return false; const j = await r.json(); return /Chrome|Edg|Brave|Chromium/i.test(String(j.Browser || '')) ? j : false; } catch { return false; } };
+  const mainPorts = () => [...new Set([Number(process.env.DWENLITE_BROWSER_PORT) || 0, 9222].filter(Boolean))];
+  async function findMain() { for (const pt of mainPorts()) if (await probe(pt)) return pt; return 0; }
+  async function startMain(hidden) { // use the main browser if it is already open, else open it (detached: it stays open after the helper stops)
+    const found = await findMain(); if (found) return found;
+    const exe = findBrowser(); if (!exe) throw new Error('No Chrome, Edge or Brave was found on this computer. Install one of them (or set DWENLITE_BROWSER to its path).');
+    const dir = path.join(root, '.main-browser'); fs.mkdirSync(dir, { recursive: true });
+    const port = mainPorts()[0];
+    const args = [`--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', 'about:blank'];
+    if (hidden) args.unshift('--headless=new', '--window-size=1280,900'); // kept warm in the background: no window, but the same debugging port, so it opens instantly and can be watched and clicked in the live view
+    if (!IS_WIN && !IS_MAC && process.getuid && process.getuid() === 0) args.push('--no-sandbox');
+    const child = spawn(exe, args, { stdio: 'ignore', detached: true }); child.on('error', () => {}); child.unref();
+    for (let i = 0; i < 80; i++) { await sleep(150); if (await probe(port)) return port; }
+    throw new Error('The main browser did not start in time.');
+  }
   async function ensurePage(wantVisible) {
-    if (proc && visible !== wantVisible) await closeAll();
-    if (!proc) { portCache = await launch(wantVisible); page = null; }
+    if (attached && !(await probe(portCache))) { attached = false; page = null; ownTab = ''; } // the main browser was closed: carry on with the background one
+    if (!attached && !proc) { const mp = await findMain(); if (mp) { attached = true; portCache = mp; visible = true; page = null; } } // a main browser is open: use it
+    if (!attached && proc && visible !== wantVisible) await closeAll();
+    if (!attached && !proc) { portCache = await launch(wantVisible); page = null; }
     if (page && !page.closed) return page;
-    const list = (await httpJson(portCache, '/json/list')).filter((t) => t.type === 'page');
-    const t = list[0] || await httpJson(portCache, '/json/new?about:blank', 'PUT');
+    let t;
+    if (attached) { t = await httpJson(portCache, '/json/new?about:blank', 'PUT'); ownTab = t.id || ''; } // (a tab of its own: the owner's other tabs are never touched)
+    else { const list = (await httpJson(portCache, '/json/list')).filter((x) => x.type === 'page'); t = list[0] || await httpJson(portCache, '/json/new?about:blank', 'PUT'); }
     page = new Cdp(t.webSocketDebuggerUrl);
     await page.open();
     await page.send('Page.enable');
     await page.send('Runtime.enable');
-    if (!wantVisible) await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    if (!wantVisible && !attached) await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    if (attached) return page; // a real browser window: no disguise or resizing needed
     // look like an ordinary browser: many sites (Google, for one) refuse anything that calls itself HeadlessChrome or reports webdriver
     try {
       const ver = await page.send('Browser.getVersion');
@@ -761,6 +782,7 @@ export function createBrowser({ root, api, log, see }) {
 
   async function closeAll() {
     try { page && page.close(); } catch { /* ignore */ }
+    if (attached && ownTab) { await fetch(`http://127.0.0.1:${portCache}/json/close/${ownTab}`, { signal: AbortSignal.timeout(1500) }).catch(() => {}); ownTab = ''; } // (only its own tab is closed; the main browser stays open)
     page = null;
     if (proc) { try { proc.kill(); } catch { /* ignore */ } proc = null; await sleep(300); }
   }
@@ -833,7 +855,7 @@ export function createBrowser({ root, api, log, see }) {
     if (act === 'close') { await closeAll(); return 'Browser closed.'; }
     if (act === 'logins') { const n = vaultNames(root); return n.length ? 'Saved logins (passwords stay on this computer):\n' + n.map((x) => `- ${x.name} (${x.host})`).join('\n') : 'No logins are saved. The owner adds them on this computer with: node dwenlite-agent.mjs vault add'; }
     if (act === 'view') { // the owner looking at, and helping in, the private browser (to sign in, solve a check, and so on)
-      if (!proc || !page || page.closed) return { text: JSON.stringify({ open: false }), image: '' };
+      if (!(proc || attached) || !page || page.closed) return { text: JSON.stringify({ open: false }), image: '' };
       const p = page; const op = String(a.op || 'frame');
       if (op === 'tap') {
         const x = Math.max(0, Number(a.x) || 0), y = Math.max(0, Number(a.y) || 0);
@@ -849,6 +871,13 @@ export function createBrowser({ root, api, log, see }) {
       const shot = await p.send('Page.captureScreenshot', { format: 'jpeg', quality: 55 });
       return { text: JSON.stringify({ open: true, w: meta.w, h: meta.h, url: String(meta.url).slice(0, 300), title: String(meta.title).slice(0, 120) }), image: shot.data.length < 650000 ? shot.data : '' };
     }
+    if (act === 'main') {
+      const was = attached || !!(await findMain());
+      if (proc) await closeAll(); // (the background browser is not needed any more)
+      portCache = await startMain(!!a.hidden); attached = true; visible = true; page = null;
+      await ensurePage(true);
+      return was ? 'Using your main browser (it was already open). I work in a tab of my own and leave your tabs alone.' : 'Your main browser is open now (kept running, so it is instant from here on): a normal window with its own saved sign-ins. Sign in to your sites in it once and they stay signed in. From now on I work in a tab of my own in it; use browser open with a web address next.';
+    }
     const p = await ensurePage(!!a.visible);
     if (act === 'open') {
       const loaded = p.once('Page.loadEventFired', 20000);
@@ -858,6 +887,13 @@ export function createBrowser({ root, api, log, see }) {
       return await read(p);
     }
     if (act === 'read') return await read(p);
+    if (act === 'find') { // only what matches a word or phrase: far fewer words to read on a long page
+      const q = String(a.query || '').toLowerCase(); if (!q) throw new Error('Say what to look for (query).');
+      const r = await evalJs(p, READ_SCRIPT); const hits = r.lines.filter((l) => l.toLowerCase().includes(q)).slice(0, 25);
+      const text = String(r.raw || ''); const low = text.toLowerCase(); const snips = []; let from = 0;
+      while (snips.length < 5) { const i = low.indexOf(q, from); if (i < 0) break; snips.push('...' + text.slice(Math.max(0, i - 120), i + q.length + 160).replace(/\s+/g, ' ') + '...'); from = i + q.length + 160; }
+      return `PAGE: ${r.title || '(no title)'}\nURL: ${r.url}\n\nFOUND for "${a.query}": ${hits.length} element(s), ${snips.length} text match(es)\nELEMENTS (use the number with click or type; they are the numbers of the current page):\n${hits.join('\n') || '(none)'}\n\nTEXT:\n${snips.join('\n') || '(none)'}${!hits.length && !snips.length ? '\n\nNothing on this page matches. Try another word, scroll, or use read.' : ''}`;
+    }
     if (act === 'tabs') {
       const list = (await httpJson(portCache, '/json/list')).filter((t) => t.type === 'page');
       return list.map((t, i) => `${i + 1}. ${t.title || '(no title)'} - ${t.url}`).join('\n') || '(no tabs)';
@@ -917,13 +953,13 @@ export function createBrowser({ root, api, log, see }) {
 
   // ---- a live picture of the browser: the browser pushes a new frame whenever the page changes ----
   async function screencast(onFrame, q = {}) {
-    if (!proc || !page || page.closed) return null;
+    if (!(proc || attached) || !page || page.closed) return null;
     const p = page;
     const off = p.on('Page.screencastFrame', (f) => { onFrame(f); p.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {}); });
     await p.send('Page.startScreencast', { format: 'jpeg', quality: q.quality || 55, maxWidth: q.maxWidth || 1100, maxHeight: q.maxHeight || 1100, everyNthFrame: 1 });
     return () => { off(); p.send('Page.stopScreencast').catch(() => {}); };
   }
-  const isOpen = () => !!(proc && page && !page.closed);
+  const isOpen = () => !!((proc || attached) && page && !page.closed);
   async function pageInfo() { if (!isOpen()) return null; try { return await evalJs(page, '({ w: innerWidth, h: innerHeight, url: location.href, title: document.title, editable: !!(document.activeElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || document.activeElement.isContentEditable)) })'); } catch { return null; } }
   async function input(a) { // what the owner does in the live view
     if (!isOpen()) return;

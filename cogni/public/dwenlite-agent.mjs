@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.39.0';
+export const VERSION = '2.42.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -708,6 +708,7 @@ const EDIT_CMDS = { a: 'selectAll', c: 'copy', v: 'paste', x: 'cut', z: 'undo', 
 
 export function createBrowser({ root, api, log, see }) {
   let proc = null; let browserWs = null; let page = null; let visible = false;
+  let attached = false; let ownTab = ''; // attached: the assistant works in the owner's MAIN browser (a normal visible window kept open, with a debugging port) in a tab of its own, so there is no browser start-up for each task
   const profile = path.join(root, '.browser-profile');
 
   async function httpJson(port, p, method = 'GET') {
@@ -739,17 +740,37 @@ export function createBrowser({ root, api, log, see }) {
   }
 
   let portCache = 0;
+  // ---- the main browser: any Chrome, Edge or Brave that has a debugging port open (9222, or DWENLITE_BROWSER_PORT). Chrome only allows that with its own profile folder, so Dwenlite keeps one for it. ----
+  const probe = async (port) => { try { const r = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(700) }); if (!r.ok) return false; const j = await r.json(); return /Chrome|Edg|Brave|Chromium/i.test(String(j.Browser || '')) ? j : false; } catch { return false; } };
+  const mainPorts = () => [...new Set([Number(process.env.DWENLITE_BROWSER_PORT) || 0, 9222].filter(Boolean))];
+  async function findMain() { for (const pt of mainPorts()) if (await probe(pt)) return pt; return 0; }
+  async function startMain(hidden) { // use the main browser if it is already open, else open it (detached: it stays open after the helper stops)
+    const found = await findMain(); if (found) return found;
+    const exe = findBrowser(); if (!exe) throw new Error('No Chrome, Edge or Brave was found on this computer. Install one of them (or set DWENLITE_BROWSER to its path).');
+    const dir = path.join(root, '.main-browser'); fs.mkdirSync(dir, { recursive: true });
+    const port = mainPorts()[0];
+    const args = [`--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, '--no-first-run', '--no-default-browser-check', 'about:blank'];
+    if (hidden) args.unshift('--headless=new', '--window-size=1280,900'); // kept warm in the background: no window, but the same debugging port, so it opens instantly and can be watched and clicked in the live view
+    if (!IS_WIN && !IS_MAC && process.getuid && process.getuid() === 0) args.push('--no-sandbox');
+    const child = spawn(exe, args, { stdio: 'ignore', detached: true }); child.on('error', () => {}); child.unref();
+    for (let i = 0; i < 80; i++) { await sleep(150); if (await probe(port)) return port; }
+    throw new Error('The main browser did not start in time.');
+  }
   async function ensurePage(wantVisible) {
-    if (proc && visible !== wantVisible) await closeAll();
-    if (!proc) { portCache = await launch(wantVisible); page = null; }
+    if (attached && !(await probe(portCache))) { attached = false; page = null; ownTab = ''; } // the main browser was closed: carry on with the background one
+    if (!attached && !proc) { const mp = await findMain(); if (mp) { attached = true; portCache = mp; visible = true; page = null; } } // a main browser is open: use it
+    if (!attached && proc && visible !== wantVisible) await closeAll();
+    if (!attached && !proc) { portCache = await launch(wantVisible); page = null; }
     if (page && !page.closed) return page;
-    const list = (await httpJson(portCache, '/json/list')).filter((t) => t.type === 'page');
-    const t = list[0] || await httpJson(portCache, '/json/new?about:blank', 'PUT');
+    let t;
+    if (attached) { t = await httpJson(portCache, '/json/new?about:blank', 'PUT'); ownTab = t.id || ''; } // (a tab of its own: the owner's other tabs are never touched)
+    else { const list = (await httpJson(portCache, '/json/list')).filter((x) => x.type === 'page'); t = list[0] || await httpJson(portCache, '/json/new?about:blank', 'PUT'); }
     page = new Cdp(t.webSocketDebuggerUrl);
     await page.open();
     await page.send('Page.enable');
     await page.send('Runtime.enable');
-    if (!wantVisible) await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    if (!wantVisible && !attached) await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    if (attached) return page; // a real browser window: no disguise or resizing needed
     // look like an ordinary browser: many sites (Google, for one) refuse anything that calls itself HeadlessChrome or reports webdriver
     try {
       const ver = await page.send('Browser.getVersion');
@@ -761,6 +782,7 @@ export function createBrowser({ root, api, log, see }) {
 
   async function closeAll() {
     try { page && page.close(); } catch { /* ignore */ }
+    if (attached && ownTab) { await fetch(`http://127.0.0.1:${portCache}/json/close/${ownTab}`, { signal: AbortSignal.timeout(1500) }).catch(() => {}); ownTab = ''; } // (only its own tab is closed; the main browser stays open)
     page = null;
     if (proc) { try { proc.kill(); } catch { /* ignore */ } proc = null; await sleep(300); }
   }
@@ -833,7 +855,7 @@ export function createBrowser({ root, api, log, see }) {
     if (act === 'close') { await closeAll(); return 'Browser closed.'; }
     if (act === 'logins') { const n = vaultNames(root); return n.length ? 'Saved logins (passwords stay on this computer):\n' + n.map((x) => `- ${x.name} (${x.host})`).join('\n') : 'No logins are saved. The owner adds them on this computer with: node dwenlite-agent.mjs vault add'; }
     if (act === 'view') { // the owner looking at, and helping in, the private browser (to sign in, solve a check, and so on)
-      if (!proc || !page || page.closed) return { text: JSON.stringify({ open: false }), image: '' };
+      if (!(proc || attached) || !page || page.closed) return { text: JSON.stringify({ open: false }), image: '' };
       const p = page; const op = String(a.op || 'frame');
       if (op === 'tap') {
         const x = Math.max(0, Number(a.x) || 0), y = Math.max(0, Number(a.y) || 0);
@@ -849,6 +871,13 @@ export function createBrowser({ root, api, log, see }) {
       const shot = await p.send('Page.captureScreenshot', { format: 'jpeg', quality: 55 });
       return { text: JSON.stringify({ open: true, w: meta.w, h: meta.h, url: String(meta.url).slice(0, 300), title: String(meta.title).slice(0, 120) }), image: shot.data.length < 650000 ? shot.data : '' };
     }
+    if (act === 'main') {
+      const was = attached || !!(await findMain());
+      if (proc) await closeAll(); // (the background browser is not needed any more)
+      portCache = await startMain(!!a.hidden); attached = true; visible = true; page = null;
+      await ensurePage(true);
+      return was ? 'Using your main browser (it was already open). I work in a tab of my own and leave your tabs alone.' : 'Your main browser is open now (kept running, so it is instant from here on): a normal window with its own saved sign-ins. Sign in to your sites in it once and they stay signed in. From now on I work in a tab of my own in it; use browser open with a web address next.';
+    }
     const p = await ensurePage(!!a.visible);
     if (act === 'open') {
       const loaded = p.once('Page.loadEventFired', 20000);
@@ -858,6 +887,13 @@ export function createBrowser({ root, api, log, see }) {
       return await read(p);
     }
     if (act === 'read') return await read(p);
+    if (act === 'find') { // only what matches a word or phrase: far fewer words to read on a long page
+      const q = String(a.query || '').toLowerCase(); if (!q) throw new Error('Say what to look for (query).');
+      const r = await evalJs(p, READ_SCRIPT); const hits = r.lines.filter((l) => l.toLowerCase().includes(q)).slice(0, 25);
+      const text = String(r.raw || ''); const low = text.toLowerCase(); const snips = []; let from = 0;
+      while (snips.length < 5) { const i = low.indexOf(q, from); if (i < 0) break; snips.push('...' + text.slice(Math.max(0, i - 120), i + q.length + 160).replace(/\s+/g, ' ') + '...'); from = i + q.length + 160; }
+      return `PAGE: ${r.title || '(no title)'}\nURL: ${r.url}\n\nFOUND for "${a.query}": ${hits.length} element(s), ${snips.length} text match(es)\nELEMENTS (use the number with click or type; they are the numbers of the current page):\n${hits.join('\n') || '(none)'}\n\nTEXT:\n${snips.join('\n') || '(none)'}${!hits.length && !snips.length ? '\n\nNothing on this page matches. Try another word, scroll, or use read.' : ''}`;
+    }
     if (act === 'tabs') {
       const list = (await httpJson(portCache, '/json/list')).filter((t) => t.type === 'page');
       return list.map((t, i) => `${i + 1}. ${t.title || '(no title)'} - ${t.url}`).join('\n') || '(no tabs)';
@@ -917,13 +953,13 @@ export function createBrowser({ root, api, log, see }) {
 
   // ---- a live picture of the browser: the browser pushes a new frame whenever the page changes ----
   async function screencast(onFrame, q = {}) {
-    if (!proc || !page || page.closed) return null;
+    if (!(proc || attached) || !page || page.closed) return null;
     const p = page;
     const off = p.on('Page.screencastFrame', (f) => { onFrame(f); p.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {}); });
     await p.send('Page.startScreencast', { format: 'jpeg', quality: q.quality || 55, maxWidth: q.maxWidth || 1100, maxHeight: q.maxHeight || 1100, everyNthFrame: 1 });
     return () => { off(); p.send('Page.stopScreencast').catch(() => {}); };
   }
-  const isOpen = () => !!(proc && page && !page.closed);
+  const isOpen = () => !!((proc || attached) && page && !page.closed);
   async function pageInfo() { if (!isOpen()) return null; try { return await evalJs(page, '({ w: innerWidth, h: innerHeight, url: location.href, title: document.title, editable: !!(document.activeElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || document.activeElement.isContentEditable)) })'); } catch { return null; } }
   async function input(a) { // what the owner does in the live view
     if (!isOpen()) return;
@@ -1735,6 +1771,10 @@ export function createAgent(opts) {
     wi.proc.stdin.write(line + '\n');
     clearTimeout(wi.idle); wi.idle = setTimeout(() => { try { wi.proc && wi.proc.kill(); } catch { /* gone */ } }, 300000); // not needed for five minutes: closed
   }
+  async function winSendWait(line, ms = 3000) { // for the assistant's own actions: return only once the computer has really done it
+    await winSend(line); const t0 = Date.now();
+    while (wi.pending > 0 && wi.proc && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 8));
+  }
   async function screenDims() { // the real screen size, found with one quick (unread) screenshot and remembered for a minute
     if (IS_WIN && await winInput().catch(() => false) && wi.dims) { const q = wi.mons && wi.mons[monIndex()]; return q ? { w: q.w, h: q.h, x: q.x, y: q.y } : { ...wi.dims, x: 0, y: 0 }; }
     if (ctl.dims && Date.now() - ctl.at < 60000) return ctl.dims;
@@ -1986,6 +2026,7 @@ export function createAgent(opts) {
 
   // bring a named program to the front before typing/clicking in it
   const background = (a) => IS_WIN && a && a.app && !a.foreground;
+  const fastTry = async (line) => { try { await winSendWait(line); return true; } catch (e) { log('fast input failed, using the slower way: ' + clip(e.message, 100)); return false; } }; // (the always-running PowerShell does clicks and keys in a few milliseconds)
   const bgRun = (action, a, extra) => ps(psFile('bg', PS_BG), ['-Action', action, '-App', String(a.app), ...extra]).catch((e) => { throw new Error((e.stderr || e.message).toString().replace(/\r?\n.*$/s, '').slice(0, 400)); });
   async function focusApp(a) {
     if (background(a)) return;
@@ -2065,11 +2106,21 @@ export function createAgent(opts) {
     const S = ['-s', serial];
     if (act === 'tcpip') { const port = Number(a.port) || 5555; if (!(port >= 1024 && port <= 65535)) throw new Error('Choose a port between 1024 and 65535.'); return (await adbExec([...S, 'tcpip', String(port)], { timeout: 20000 })).trim() || `The phone now listens on port ${port}.`; }
     const sh = (cmd, t) => adbExec([...S, 'shell', cmd], { timeout: t || 30000 });
+    const dumpUi = async () => { // one round trip when the phone can print the screen straight back, the slower file way otherwise
+      try { const xml = await adbExec([...S, 'exec-out', 'uiautomator', 'dump', '/dev/tty'], { timeout: 25000 }); const i = xml.indexOf('<hierarchy'); const j = xml.indexOf('</hierarchy>'); if (i >= 0 && j > i) return xml.slice(i, j + 12); } catch { /* use the file way */ }
+      await sh('uiautomator dump /sdcard/dwen-ui.xml', 25000); return await adbExec([...S, 'exec-out', 'cat', '/sdcard/dwen-ui.xml']);
+    };
+    let uiSig = '';
     const readScreen = async () => {
-      await sh('uiautomator dump /sdcard/dwen-ui.xml', 25000);
-      uiEls = parseUiXml(await adbExec([...S, 'exec-out', 'cat', '/sdcard/dwen-ui.xml']));
-      const top = (await sh('dumpsys window | grep -E "mCurrentFocus" | head -1').catch(() => '')).trim().replace(/^.*\s(\S+\/\S+?)\}?$/, '$1');
+      const [xml, topRaw] = await Promise.all([dumpUi(), sh('dumpsys window | grep -E "mCurrentFocus" | head -1').catch(() => '')]); // (what is in front is asked at the same time)
+      uiEls = parseUiXml(xml); uiSig = uiEls.map((e) => `${e.kind}${e.text}${e.x}${e.y}${e.checked ? 1 : 0}`).join('|');
+      const top = topRaw.trim().replace(/^.*\s(\S+\/\S+?)\}?$/, '$1');
       return `ANDROID SCREEN${top ? ' (' + top + ')' : ''}\nELEMENTS (use the number with tap):\n${uiEls.map((e) => `[${e.n}] ${e.kind}${e.text ? ' "' + e.text + '"' : ''}${e.hint ? ' (' + e.hint + ')' : ''}${e.checked ? ' (on)' : ''}`).join('\n') || '(nothing readable: the app may block screen reading. Use a screenshot.)'}`;
+    };
+    const afterAction = async (ms) => { // after a tap, key or swipe: a short wait, then the new screen; if nothing changed yet, give the phone a little longer once
+      const before = uiSig; await sleep(ms); let r = await readScreen();
+      if (before && uiSig === before) { await sleep(450); r = await readScreen(); }
+      return r;
     };
     const point = (e) => { const el = uiEls.find((x) => x.n === Number(e)); if (!el) throw new Error(`Element ${e} was not found. Call read again and use the new numbers.`); return el; };
     if (act === 'info') return (await sh('getprop ro.product.model; getprop ro.build.version.release; dumpsys battery | grep -E "level|powered"; wm size')).trim();
@@ -2082,10 +2133,26 @@ export function createAgent(opts) {
       try { text = (await see({ image: buf.toString('base64'), mime: 'image/png', look: a.look, width: sz.w, height: sz.h })).text; } catch (e) { text = `(The screenshot was taken but could not be read by the image model: ${e.message})`; }
       return { text, image: buf.length < 520000 ? buf.toString('base64') : '' };
     }
+    if (act === 'steps') { // several taps, texts and keys in ONE call; the screen is read once at the end
+      const list = (Array.isArray(a.steps) ? a.steps : []).slice(0, 12); const done = [];
+      for (let i = 0; i < list.length; i++) {
+        const st = list[i];
+        try {
+          if (st.action === 'tap') { const el = st.element ? (i === 0 ? point(st.element) : (() => { throw new Error('only the first step can use an element number (the screen changes after that): give x and y'); })()) : { x: Number(st.x), y: Number(st.y) }; if (!(el.x >= 0 && el.y >= 0)) throw new Error('give an element number or x and y'); await sh(`input tap ${Math.round(el.x)} ${Math.round(el.y)}`); await sleep(300); }
+          else if (st.action === 'text') { const t = String(st.text || ''); if (!t || t.length > 500 || /[^\x20-\x7e]/.test(t)) throw new Error('plain text up to 500 characters only'); await sh(`input text ${t.replace(/ /g, '%s').replace(/([&|;<>()$\`\\"'*?#~!{}[\]^])/g, '\\$1')}`); if (st.submit) await sh('input keyevent KEYCODE_ENTER'); await sleep(150); }
+          else if (st.action === 'key') { const k = KEYS_ANDROID[String(st.key || '').toLowerCase()] || (/^(KEYCODE_[A-Z0-9_]+|\d{1,3})$/.test(String(st.key)) ? st.key : ''); if (!k) throw new Error(`unknown key "${st.key}"`); await sh(`input keyevent ${k}`); await sleep(250); }
+          else if (st.action === 'swipe') { const v = [st.x, st.y, st.x2, st.y2].map(Number); if (!v.every((n) => n >= 0)) throw new Error('give x, y, x2 and y2'); await sh(`input swipe ${v.map(Math.round).join(' ')} ${Math.min(2000, Math.max(80, Number(st.duration) || 300))}`); await sleep(300); }
+          else if (st.action === 'wait') await sleep(Math.min(5000, Math.max(100, Number(st.ms) || 500)));
+          else throw new Error(`"${st.action}" is not a step`);
+          done.push(`${i + 1}. ${st.action}: ok`);
+        } catch (e) { return `Step ${i + 1} (${st.action}) FAILED: ${clip(e.message, 160)}\nDone before it:\n${done.join('\n') || '(nothing)'}\n\n${await readScreen()}`; }
+      }
+      return `All ${done.length} steps done.\n\n${await afterAction(150)}`;
+    }
     if (act === 'tap') {
       const el = a.element ? point(a.element) : { x: Number(a.x), y: Number(a.y) };
       if (!(el.x >= 0 && el.y >= 0)) throw new Error('Give an element number or x and y.');
-      await sh(`input tap ${Math.round(el.x)} ${Math.round(el.y)}`); await sleep(700); return await readScreen();
+      await sh(`input tap ${Math.round(el.x)} ${Math.round(el.y)}`); return await afterAction(250);
     }
     if (act === 'scroll' || act === 'swipe') {
       let x1 = Number(a.x), y1 = Number(a.y), x2 = Number(a.x2), y2 = Number(a.y2);
@@ -2094,19 +2161,19 @@ export function createAgent(opts) {
         const w = Number(m[1]), h = Number(m[2]); x1 = x2 = w / 2; y1 = h * (a.direction === 'up' ? 0.3 : 0.7); y2 = h * (a.direction === 'up' ? 0.7 : 0.3);
       }
       if (![x1, y1, x2, y2].every((n) => n >= 0)) throw new Error('Give x, y, x2 and y2.');
-      await sh(`input swipe ${Math.round(x1)} ${Math.round(y1)} ${Math.round(x2)} ${Math.round(y2)} ${Math.min(2000, Math.max(80, Number(a.duration) || 300))}`); await sleep(600); return await readScreen();
+      await sh(`input swipe ${Math.round(x1)} ${Math.round(y1)} ${Math.round(x2)} ${Math.round(y2)} ${Math.min(2000, Math.max(80, Number(a.duration) || 300))}`); return await afterAction(250);
     }
     if (act === 'text') {
       const t = String(a.text || ''); if (!t || t.length > 500) throw new Error('Give text up to 500 characters.');
       if (/[^\x20-\x7e]/.test(t)) throw new Error('Only plain letters, numbers and common symbols can be typed on a phone this way.');
       await sh(`input text ${t.replace(/ /g, '%s').replace(/([&|;<>()$\`\\"'*?#~!{}[\]^])/g, '\\$1')}`);
       if (a.submit) await sh('input keyevent KEYCODE_ENTER');
-      await sleep(500); return await readScreen();
+      return await afterAction(200);
     }
     if (act === 'key') {
       const k = KEYS_ANDROID[String(a.key || '').toLowerCase()] || (/^(KEYCODE_[A-Z0-9_]+|\d{1,3})$/.test(String(a.key)) ? a.key : '');
       if (!k) throw new Error(`Unknown key "${a.key}". Try home, back, recents, enter, power, volume_up, volume_down.`);
-      await sh(`input keyevent ${k}`); await sleep(600); return await readScreen();
+      await sh(`input keyevent ${k}`); return await afterAction(250);
     }
     if (act === 'open_app') {
       if (a.url) { if (!/^https?:\/\/[^\s'"]+$/.test(a.url)) throw new Error('Give a full http link.'); await sh(`am start -a android.intent.action.VIEW -d '${a.url}'`); }
@@ -2521,6 +2588,7 @@ Start-Process $u`;
       const x = Math.round(a.x * k.x) + (lastShot ? lastShot.offX : 0); const y = Math.round(a.y * k.y) + (lastShot ? lastShot.offY : 0);
       const count = a.double ? 2 : 1;
       if (background(a)) await bgRun('click', a, ['-X', String(x), '-Y', String(y), '-Button', a.button || 'left', '-Count', String(count)]);
+      else if (IS_WIN && await fastTry(`C ${x} ${y} ${a.button === 'right' ? 'right' : 'left'} ${count}`)) { /* done by the always-running input helper (no PowerShell start-up) */ }
       else if (IS_WIN) await ps(psFile('click', PS_CLICK), ['-X', String(x), '-Y', String(y), '-Button', a.button || 'left', '-Count', String(count)]);
       else if (IS_MAC) {
         if (await have('cliclick')) await run('cliclick', [`${a.button === 'right' ? 'rc' : a.double ? 'dc' : 'c'}:${x},${y}`]);
@@ -2533,6 +2601,7 @@ Start-Process $u`;
       needGui();
       await focusApp(a);
       if (background(a)) await bgRun('type', a, ['-TextB64', Buffer.from(a.text, 'utf8').toString('base64')]);
+      else if (IS_WIN && await fastTry('K ' + Buffer.from(a.text.split(/\r?\n/).map((part) => part.replace(/[+^%~(){}[\]]/g, (c) => `{${c}}`)).join('{ENTER}'), 'utf8').toString('base64'))) { /* fast path */ }
       else if (IS_WIN) await ps(psFile('keys', PS_KEYS), ['-Keys', a.text.split(/\r?\n/).map((part) => part.replace(/[+^%~(){}[\]]/g, (c) => `{${c}}`)).join('{ENTER}')]);
       else if (IS_MAC) await run('osascript', ['-e', `tell application "System Events" to keystroke "${a.text.replace(/["\\]/g, '\\$&')}"`]);
       else await run('xdotool', ['type', '--delay', '25', '--', a.text]);
@@ -2542,16 +2611,39 @@ Start-Process $u`;
       needGui();
       await focusApp(a);
       if (background(a)) await bgRun('key', a, ['-Vks', toVks(a.keys)]);
+      else if (IS_WIN && await fastTry('K ' + Buffer.from(toSendKeys(a.keys), 'utf8').toString('base64'))) { /* fast path */ }
       else if (IS_WIN) await ps(psFile('keys', PS_KEYS), ['-Keys', toSendKeys(a.keys)]);
       else if (IS_MAC) await run('osascript', ['-e', toMacScript(a.keys)]);
       else await run('xdotool', ['key', toXdotool(a.keys)]);
       return `Pressed ${a.keys}${background(a) ? ' (sent in the background; shortcuts can be ignored by some programs, check with a screenshot)' : ''}`;
+    },
+    async sequence(a) { // several clicks, key presses, typing and scrolls in ONE go (no pictures in between), optionally ending with a look at the screen
+      needGui();
+      const list = (Array.isArray(a.steps) ? a.steps : []).slice(0, 20); const done = [];
+      const base = { app: a.app, foreground: a.foreground };
+      for (let i = 0; i < list.length; i++) {
+        const st = list[i];
+        try {
+          if (st.action === 'click') await actions.click({ ...base, x: st.x, y: st.y, button: st.button, double: st.double });
+          else if (st.action === 'type') await actions.type_text({ ...base, text: String(st.text || '') });
+          else if (st.action === 'key') await actions.press_key({ ...base, keys: String(st.keys || 'enter') });
+          else if (st.action === 'scroll') await actions.scroll({ ...base, direction: st.direction, amount: st.amount });
+          else if (st.action === 'wait') await sleep(Math.min(8000, Math.max(100, Number(st.ms) || 500)));
+          else throw new Error(`"${st.action}" is not a step (use click, type, key, scroll or wait).`);
+          done.push(`${i + 1}. ${st.action}${st.action === 'key' ? ' ' + st.keys : st.action === 'click' ? ` (${st.x},${st.y})` : ''}: ok`);
+          if (st.action === 'key' || st.action === 'click') await sleep(120); // (let the program react before the next step)
+        } catch (e) { return `Step ${i + 1} (${st.action}) FAILED: ${clip(e.message, 200)}\nDone before it:\n${done.join('\n') || '(nothing)'}\nTake a screenshot to see where things stand.`; }
+      }
+      const head = `All ${done.length} steps done (not verified yet).`;
+      if (a.look) { const shot = await actions.screenshot({ look: a.look, app: a.app, foreground: a.foreground }); return { text: `${head}\n\n${shot.text}`, image: shot.image }; }
+      return `${head} Take a screenshot to check the result before telling the owner it worked.`;
     },
     async scroll(a) {
       needGui();
       await focusApp(a);
       const n = Math.max(1, Math.min(50, Number(a.amount) || 5));
       if (background(a)) await bgRun('scroll', a, ['-Amount', String((a.direction === 'up' ? 1 : -1) * n)]);
+      else if (IS_WIN && await fastTry(`W ${(a.direction === 'up' ? 1 : -1) * 120 * n}`)) { /* fast path */ }
       else if (IS_WIN) await ps(psFile('scroll', PS_SCROLL), ['-Amount', String((a.direction === 'up' ? 1 : -1) * 120 * n)]);
       else if (IS_MAC) for (let i = 0; i < n; i++) await run('osascript', ['-e', `tell application "System Events" to key code ${a.direction === 'up' ? 126 : 125}`]);
       else await run('xdotool', ['click', '--repeat', String(n), '--delay', '40', a.direction === 'up' ? '4' : '5']);

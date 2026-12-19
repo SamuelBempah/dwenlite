@@ -47,7 +47,7 @@ function computeNextRun(schedule, now = Date.now()) {
 // What a routine may do when nobody is there to approve. Reading and looking are always fine; changing things needs "allow actions".
 const SAFE = {
   always: new Set(["web_search", "read_page", "remember", "update_plan", "read_file", "list_dir", "system_info", "list_windows", "network_scan", "screenshot", "find_files", "pc_health"]),
-  browser: new Set(["open", "read", "scroll", "back", "tabs", "screenshot", "close"]),
+  browser: new Set(["open", "read", "find", "scroll", "back", "tabs", "screenshot", "close"]),
   git: new Set(["status", "diff", "log", "show", "branch"]),
   android: new Set(["devices", "info", "read", "screenshot", "apps"]),
 };
@@ -71,7 +71,7 @@ function allowedUnattended(name, args = {}, allowActions = false) {
 // Free time has its own, narrower list: only what the owner switched on (watching on the web, playing games, a changes folder), and never mail, calendar, Drive, GitHub, other devices, the clipboard or system controls.
 function allowedFree(name, args = {}, o = {}) {
   if (["web_search", "read_page", "update_plan", "remember", "screenshot", "list_windows", "system_info", "pc_health"].includes(name)) return true;
-  if (name === "browser") return SAFE.browser.has(args.action) || (!!o.web && ["click", "type", "press", "scroll", "back", "open", "read", "tabs", "screenshot", "close"].includes(args.action));
+  if (name === "browser") return SAFE.browser.has(args.action) || (!!o.web && ["click", "type", "press", "scroll", "back", "open", "read", "find", "tabs", "screenshot", "close"].includes(args.action));
   if ((o.games || o.music) && ["click", "type_text", "press_key", "scroll", "open_app"].includes(name)) return true;
   if (o.changes && ["write_file", "run_shell", "read_file", "list_dir"].includes(name)) return true;
   return false;
