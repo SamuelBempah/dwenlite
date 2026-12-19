@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.42.0';
+export const VERSION = '2.43.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -961,10 +961,23 @@ export function createBrowser({ root, api, log, see }) {
   }
   const isOpen = () => !!((proc || attached) && page && !page.closed);
   async function pageInfo() { if (!isOpen()) return null; try { return await evalJs(page, '({ w: innerWidth, h: innerHeight, url: location.href, title: document.title, editable: !!(document.activeElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || document.activeElement.isContentEditable)) })'); } catch { return null; } }
+  const ptr = { x: 10, y: 10, down: false, btn: 'left' }; let vpC = null;
+  const vpSize = async (p) => { if (!vpC || Date.now() - vpC.t > 2000) { const v = await evalJs(p, '[innerWidth,innerHeight]'); vpC = { t: Date.now(), w: Math.max(2, v[0] || 1280), h: Math.max(2, v[1] || 900) }; } return vpC; };
   async function input(a) { // what the owner does in the live view
     if (!isOpen()) return;
     const p = page; const op = String(a.op || '');
     if (op === 'tap') { const x = Math.max(0, Number(a.x) || 0), y = Math.max(0, Number(a.y) || 0); await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 }); await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }); }
+    else if (op === 'move' || op === 'down' || op === 'up' || op === 'ptr' || op === 'wheel') { // a real mouse in the page: the owner's pointer, drag, right-click and wheel
+      const m = ptr;
+      if (op !== 'wheel') { const v = await vpSize(p); m.x = Math.round(Math.max(0, Math.min(1, Number(a.u) || 0)) * (v.w - 1)); m.y = Math.round(Math.max(0, Math.min(1, Number(a.v) || 0)) * (v.h - 1)); }
+      const btn = a.button === 'right' ? 'right' : 'left'; const bits = btn === 'right' ? 2 : 1;
+      const ev = (type, extra) => p.send('Input.dispatchMouseEvent', { type, x: m.x, y: m.y, ...extra });
+      if (op === 'move') await ev('mouseMoved', m.down ? { button: m.btn, buttons: m.btn === 'right' ? 2 : 1 } : { button: 'none', buttons: 0 });
+      else if (op === 'down') { await ev('mouseMoved', { button: 'none', buttons: 0 }); m.down = true; m.btn = btn; await ev('mousePressed', { button: btn, buttons: bits, clickCount: 1 }); }
+      else if (op === 'up') { await ev('mouseReleased', { button: m.btn || btn, buttons: 0, clickCount: 1 }); m.down = false; }
+      else if (op === 'ptr') { await ev('mouseMoved', { button: 'none', buttons: 0 }); for (let i = 1; i <= (Number(a.n) === 2 ? 2 : 1); i++) { await ev('mousePressed', { button: btn, buttons: bits, clickCount: i }); await ev('mouseReleased', { button: btn, buttons: 0, clickCount: i }); } }
+      else await ev('mouseWheel', { deltaX: 0, deltaY: Math.max(-3000, Math.min(3000, Number(a.dy) || 0)) });
+    }
     else if (op === 'text') await p.send('Input.insertText', { text: String(a.text || '').slice(0, 2000) });
     else if (op === 'key') await press(p, String(a.key || 'enter'));
     else if (op === 'scroll') await evalJs(p, `window.scrollBy(0, ${Math.max(-3000, Math.min(3000, Number(a.dy) || 0))})`);

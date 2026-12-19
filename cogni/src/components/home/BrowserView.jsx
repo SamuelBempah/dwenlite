@@ -85,7 +85,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
     if (!control && !sessionStorage.getItem('dw-ctl-ok')) { if (!window.confirm(`Control ${device.name} from here? Your taps become real clicks and what you type goes to that computer.`)) return; try { sessionStorage.setItem('dw-ctl-ok', '1'); } catch { /* ignore */ } }
     setControl((c) => !c);
   };
-  const usePad = isScreen && control && pad;
+  const usePad = (isScreen ? control : true) && pad;
   const setCursor = (u, v) => { const c = { u: Math.max(0, Math.min(1, u)), v: Math.max(0, Math.min(1, v)) }; curRef.current = c; setCur(c); };
   const pic = () => { const el = imgRef.current; const r = el && el.getBoundingClientRect(); if (!r || !r.width) return null; const iw = el.naturalWidth || el.videoWidth || 0; const ih = el.naturalHeight || el.videoHeight || 0; let x = r.left, y = r.top, w = r.width, h = r.height; if (iw && ih) { const k = Math.min(r.width / iw, r.height / ih); w = iw * k; h = ih * k; x = r.left + (r.width - w) / 2; y = r.top + (r.height - h) / 2; } return { x, y, w, h }; };
   const sendMove = () => { if (padT.current) return; padT.current = setTimeout(() => { padT.current = null; send({ op: 'move', ...curRef.current }); }, 40); }; // a steady trickle of positions, only the newest matters
@@ -196,6 +196,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
               <input value={editing ? addr : (frame && frame.open ? (frame.url || '') : '')} onFocus={(e) => { editingRef.current = true; setEditing(true); e.target.select(); }} onBlur={() => { editingRef.current = false; setEditing(false); if (frame && frame.url) setAddr(frame.url); }} onChange={(e) => setAddr(e.target.value)} placeholder="Search or type a web address" autoCapitalize="off" autoCorrect="off" spellCheck={false} className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-slate-600" />
             </div>
           </form>
+          <Tap onClick={() => { const n = !pad; setPad(n); try { localStorage.setItem('dw-pad', n ? '1' : '0'); } catch { /* ignore */ } }} aria-label={pad ? 'Switch to tap mode' : 'Switch to mouse mode'} className={`flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-semibold ${pad ? 'bg-violet-600 text-white' : 'bg-white/10 text-slate-200 hover:bg-white/20'}`}>{pad ? <Mouse size={14} /> : <MousePointerClick size={14} />} {pad ? 'Mouse' : 'Tap'}</Tap>
           <Tap onClick={() => { const order = ['auto', 0, 1, 2, 3]; const next = order[(order.indexOf(quality) + 1) % order.length]; setQuality(next); live.current && live.current.setQuality(next); }} aria-label="Picture quality" className="flex h-8 shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 text-[11px] font-semibold text-slate-200 hover:bg-white/20"><Signal size={12} /> {quality === 'auto' ? 'Auto' : QUALITY_NAMES[quality]}</Tap>
           {onDone && <Tap onClick={onDone} className="flex shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-semibold hover:bg-emerald-500"><Check size={14} /> Done</Tap>}
           <button onClick={onClose} aria-label="Close" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-white/10"><X size={18} className="text-slate-300" /></button>
