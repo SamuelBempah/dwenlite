@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.39.0';
+export const VERSION = '2.40.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -1735,6 +1735,10 @@ export function createAgent(opts) {
     wi.proc.stdin.write(line + '\n');
     clearTimeout(wi.idle); wi.idle = setTimeout(() => { try { wi.proc && wi.proc.kill(); } catch { /* gone */ } }, 300000); // not needed for five minutes: closed
   }
+  async function winSendWait(line, ms = 3000) { // for the assistant's own actions: return only once the computer has really done it
+    await winSend(line); const t0 = Date.now();
+    while (wi.pending > 0 && wi.proc && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 8));
+  }
   async function screenDims() { // the real screen size, found with one quick (unread) screenshot and remembered for a minute
     if (IS_WIN && await winInput().catch(() => false) && wi.dims) { const q = wi.mons && wi.mons[monIndex()]; return q ? { w: q.w, h: q.h, x: q.x, y: q.y } : { ...wi.dims, x: 0, y: 0 }; }
     if (ctl.dims && Date.now() - ctl.at < 60000) return ctl.dims;
@@ -1986,6 +1990,7 @@ export function createAgent(opts) {
 
   // bring a named program to the front before typing/clicking in it
   const background = (a) => IS_WIN && a && a.app && !a.foreground;
+  const fastTry = async (line) => { try { await winSendWait(line); return true; } catch (e) { log('fast input failed, using the slower way: ' + clip(e.message, 100)); return false; } }; // (the always-running PowerShell does clicks and keys in a few milliseconds)
   const bgRun = (action, a, extra) => ps(psFile('bg', PS_BG), ['-Action', action, '-App', String(a.app), ...extra]).catch((e) => { throw new Error((e.stderr || e.message).toString().replace(/\r?\n.*$/s, '').slice(0, 400)); });
   async function focusApp(a) {
     if (background(a)) return;
@@ -2065,11 +2070,21 @@ export function createAgent(opts) {
     const S = ['-s', serial];
     if (act === 'tcpip') { const port = Number(a.port) || 5555; if (!(port >= 1024 && port <= 65535)) throw new Error('Choose a port between 1024 and 65535.'); return (await adbExec([...S, 'tcpip', String(port)], { timeout: 20000 })).trim() || `The phone now listens on port ${port}.`; }
     const sh = (cmd, t) => adbExec([...S, 'shell', cmd], { timeout: t || 30000 });
+    const dumpUi = async () => { // one round trip when the phone can print the screen straight back, the slower file way otherwise
+      try { const xml = await adbExec([...S, 'exec-out', 'uiautomator', 'dump', '/dev/tty'], { timeout: 25000 }); const i = xml.indexOf('<hierarchy'); const j = xml.indexOf('</hierarchy>'); if (i >= 0 && j > i) return xml.slice(i, j + 12); } catch { /* use the file way */ }
+      await sh('uiautomator dump /sdcard/dwen-ui.xml', 25000); return await adbExec([...S, 'exec-out', 'cat', '/sdcard/dwen-ui.xml']);
+    };
+    let uiSig = '';
     const readScreen = async () => {
-      await sh('uiautomator dump /sdcard/dwen-ui.xml', 25000);
-      uiEls = parseUiXml(await adbExec([...S, 'exec-out', 'cat', '/sdcard/dwen-ui.xml']));
-      const top = (await sh('dumpsys window | grep -E "mCurrentFocus" | head -1').catch(() => '')).trim().replace(/^.*\s(\S+\/\S+?)\}?$/, '$1');
+      const [xml, topRaw] = await Promise.all([dumpUi(), sh('dumpsys window | grep -E "mCurrentFocus" | head -1').catch(() => '')]); // (what is in front is asked at the same time)
+      uiEls = parseUiXml(xml); uiSig = uiEls.map((e) => `${e.kind}${e.text}${e.x}${e.y}${e.checked ? 1 : 0}`).join('|');
+      const top = topRaw.trim().replace(/^.*\s(\S+\/\S+?)\}?$/, '$1');
       return `ANDROID SCREEN${top ? ' (' + top + ')' : ''}\nELEMENTS (use the number with tap):\n${uiEls.map((e) => `[${e.n}] ${e.kind}${e.text ? ' "' + e.text + '"' : ''}${e.hint ? ' (' + e.hint + ')' : ''}${e.checked ? ' (on)' : ''}`).join('\n') || '(nothing readable: the app may block screen reading. Use a screenshot.)'}`;
+    };
+    const afterAction = async (ms) => { // after a tap, key or swipe: a short wait, then the new screen; if nothing changed yet, give the phone a little longer once
+      const before = uiSig; await sleep(ms); let r = await readScreen();
+      if (before && uiSig === before) { await sleep(450); r = await readScreen(); }
+      return r;
     };
     const point = (e) => { const el = uiEls.find((x) => x.n === Number(e)); if (!el) throw new Error(`Element ${e} was not found. Call read again and use the new numbers.`); return el; };
     if (act === 'info') return (await sh('getprop ro.product.model; getprop ro.build.version.release; dumpsys battery | grep -E "level|powered"; wm size')).trim();
@@ -2082,10 +2097,26 @@ export function createAgent(opts) {
       try { text = (await see({ image: buf.toString('base64'), mime: 'image/png', look: a.look, width: sz.w, height: sz.h })).text; } catch (e) { text = `(The screenshot was taken but could not be read by the image model: ${e.message})`; }
       return { text, image: buf.length < 520000 ? buf.toString('base64') : '' };
     }
+    if (act === 'steps') { // several taps, texts and keys in ONE call; the screen is read once at the end
+      const list = (Array.isArray(a.steps) ? a.steps : []).slice(0, 12); const done = [];
+      for (let i = 0; i < list.length; i++) {
+        const st = list[i];
+        try {
+          if (st.action === 'tap') { const el = st.element ? (i === 0 ? point(st.element) : (() => { throw new Error('only the first step can use an element number (the screen changes after that): give x and y'); })()) : { x: Number(st.x), y: Number(st.y) }; if (!(el.x >= 0 && el.y >= 0)) throw new Error('give an element number or x and y'); await sh(`input tap ${Math.round(el.x)} ${Math.round(el.y)}`); await sleep(300); }
+          else if (st.action === 'text') { const t = String(st.text || ''); if (!t || t.length > 500 || /[^\x20-\x7e]/.test(t)) throw new Error('plain text up to 500 characters only'); await sh(`input text ${t.replace(/ /g, '%s').replace(/([&|;<>()$\`\\"'*?#~!{}[\]^])/g, '\\$1')}`); if (st.submit) await sh('input keyevent KEYCODE_ENTER'); await sleep(150); }
+          else if (st.action === 'key') { const k = KEYS_ANDROID[String(st.key || '').toLowerCase()] || (/^(KEYCODE_[A-Z0-9_]+|\d{1,3})$/.test(String(st.key)) ? st.key : ''); if (!k) throw new Error(`unknown key "${st.key}"`); await sh(`input keyevent ${k}`); await sleep(250); }
+          else if (st.action === 'swipe') { const v = [st.x, st.y, st.x2, st.y2].map(Number); if (!v.every((n) => n >= 0)) throw new Error('give x, y, x2 and y2'); await sh(`input swipe ${v.map(Math.round).join(' ')} ${Math.min(2000, Math.max(80, Number(st.duration) || 300))}`); await sleep(300); }
+          else if (st.action === 'wait') await sleep(Math.min(5000, Math.max(100, Number(st.ms) || 500)));
+          else throw new Error(`"${st.action}" is not a step`);
+          done.push(`${i + 1}. ${st.action}: ok`);
+        } catch (e) { return `Step ${i + 1} (${st.action}) FAILED: ${clip(e.message, 160)}\nDone before it:\n${done.join('\n') || '(nothing)'}\n\n${await readScreen()}`; }
+      }
+      return `All ${done.length} steps done.\n\n${await afterAction(150)}`;
+    }
     if (act === 'tap') {
       const el = a.element ? point(a.element) : { x: Number(a.x), y: Number(a.y) };
       if (!(el.x >= 0 && el.y >= 0)) throw new Error('Give an element number or x and y.');
-      await sh(`input tap ${Math.round(el.x)} ${Math.round(el.y)}`); await sleep(700); return await readScreen();
+      await sh(`input tap ${Math.round(el.x)} ${Math.round(el.y)}`); return await afterAction(250);
     }
     if (act === 'scroll' || act === 'swipe') {
       let x1 = Number(a.x), y1 = Number(a.y), x2 = Number(a.x2), y2 = Number(a.y2);
@@ -2094,19 +2125,19 @@ export function createAgent(opts) {
         const w = Number(m[1]), h = Number(m[2]); x1 = x2 = w / 2; y1 = h * (a.direction === 'up' ? 0.3 : 0.7); y2 = h * (a.direction === 'up' ? 0.7 : 0.3);
       }
       if (![x1, y1, x2, y2].every((n) => n >= 0)) throw new Error('Give x, y, x2 and y2.');
-      await sh(`input swipe ${Math.round(x1)} ${Math.round(y1)} ${Math.round(x2)} ${Math.round(y2)} ${Math.min(2000, Math.max(80, Number(a.duration) || 300))}`); await sleep(600); return await readScreen();
+      await sh(`input swipe ${Math.round(x1)} ${Math.round(y1)} ${Math.round(x2)} ${Math.round(y2)} ${Math.min(2000, Math.max(80, Number(a.duration) || 300))}`); return await afterAction(250);
     }
     if (act === 'text') {
       const t = String(a.text || ''); if (!t || t.length > 500) throw new Error('Give text up to 500 characters.');
       if (/[^\x20-\x7e]/.test(t)) throw new Error('Only plain letters, numbers and common symbols can be typed on a phone this way.');
       await sh(`input text ${t.replace(/ /g, '%s').replace(/([&|;<>()$\`\\"'*?#~!{}[\]^])/g, '\\$1')}`);
       if (a.submit) await sh('input keyevent KEYCODE_ENTER');
-      await sleep(500); return await readScreen();
+      return await afterAction(200);
     }
     if (act === 'key') {
       const k = KEYS_ANDROID[String(a.key || '').toLowerCase()] || (/^(KEYCODE_[A-Z0-9_]+|\d{1,3})$/.test(String(a.key)) ? a.key : '');
       if (!k) throw new Error(`Unknown key "${a.key}". Try home, back, recents, enter, power, volume_up, volume_down.`);
-      await sh(`input keyevent ${k}`); await sleep(600); return await readScreen();
+      await sh(`input keyevent ${k}`); return await afterAction(250);
     }
     if (act === 'open_app') {
       if (a.url) { if (!/^https?:\/\/[^\s'"]+$/.test(a.url)) throw new Error('Give a full http link.'); await sh(`am start -a android.intent.action.VIEW -d '${a.url}'`); }
@@ -2521,6 +2552,7 @@ Start-Process $u`;
       const x = Math.round(a.x * k.x) + (lastShot ? lastShot.offX : 0); const y = Math.round(a.y * k.y) + (lastShot ? lastShot.offY : 0);
       const count = a.double ? 2 : 1;
       if (background(a)) await bgRun('click', a, ['-X', String(x), '-Y', String(y), '-Button', a.button || 'left', '-Count', String(count)]);
+      else if (IS_WIN && await fastTry(`C ${x} ${y} ${a.button === 'right' ? 'right' : 'left'} ${count}`)) { /* done by the always-running input helper (no PowerShell start-up) */ }
       else if (IS_WIN) await ps(psFile('click', PS_CLICK), ['-X', String(x), '-Y', String(y), '-Button', a.button || 'left', '-Count', String(count)]);
       else if (IS_MAC) {
         if (await have('cliclick')) await run('cliclick', [`${a.button === 'right' ? 'rc' : a.double ? 'dc' : 'c'}:${x},${y}`]);
@@ -2533,6 +2565,7 @@ Start-Process $u`;
       needGui();
       await focusApp(a);
       if (background(a)) await bgRun('type', a, ['-TextB64', Buffer.from(a.text, 'utf8').toString('base64')]);
+      else if (IS_WIN && await fastTry('K ' + Buffer.from(a.text.split(/\r?\n/).map((part) => part.replace(/[+^%~(){}[\]]/g, (c) => `{${c}}`)).join('{ENTER}'), 'utf8').toString('base64'))) { /* fast path */ }
       else if (IS_WIN) await ps(psFile('keys', PS_KEYS), ['-Keys', a.text.split(/\r?\n/).map((part) => part.replace(/[+^%~(){}[\]]/g, (c) => `{${c}}`)).join('{ENTER}')]);
       else if (IS_MAC) await run('osascript', ['-e', `tell application "System Events" to keystroke "${a.text.replace(/["\\]/g, '\\$&')}"`]);
       else await run('xdotool', ['type', '--delay', '25', '--', a.text]);
@@ -2542,16 +2575,39 @@ Start-Process $u`;
       needGui();
       await focusApp(a);
       if (background(a)) await bgRun('key', a, ['-Vks', toVks(a.keys)]);
+      else if (IS_WIN && await fastTry('K ' + Buffer.from(toSendKeys(a.keys), 'utf8').toString('base64'))) { /* fast path */ }
       else if (IS_WIN) await ps(psFile('keys', PS_KEYS), ['-Keys', toSendKeys(a.keys)]);
       else if (IS_MAC) await run('osascript', ['-e', toMacScript(a.keys)]);
       else await run('xdotool', ['key', toXdotool(a.keys)]);
       return `Pressed ${a.keys}${background(a) ? ' (sent in the background; shortcuts can be ignored by some programs, check with a screenshot)' : ''}`;
+    },
+    async sequence(a) { // several clicks, key presses, typing and scrolls in ONE go (no pictures in between), optionally ending with a look at the screen
+      needGui();
+      const list = (Array.isArray(a.steps) ? a.steps : []).slice(0, 20); const done = [];
+      const base = { app: a.app, foreground: a.foreground };
+      for (let i = 0; i < list.length; i++) {
+        const st = list[i];
+        try {
+          if (st.action === 'click') await actions.click({ ...base, x: st.x, y: st.y, button: st.button, double: st.double });
+          else if (st.action === 'type') await actions.type_text({ ...base, text: String(st.text || '') });
+          else if (st.action === 'key') await actions.press_key({ ...base, keys: String(st.keys || 'enter') });
+          else if (st.action === 'scroll') await actions.scroll({ ...base, direction: st.direction, amount: st.amount });
+          else if (st.action === 'wait') await sleep(Math.min(8000, Math.max(100, Number(st.ms) || 500)));
+          else throw new Error(`"${st.action}" is not a step (use click, type, key, scroll or wait).`);
+          done.push(`${i + 1}. ${st.action}${st.action === 'key' ? ' ' + st.keys : st.action === 'click' ? ` (${st.x},${st.y})` : ''}: ok`);
+          if (st.action === 'key' || st.action === 'click') await sleep(120); // (let the program react before the next step)
+        } catch (e) { return `Step ${i + 1} (${st.action}) FAILED: ${clip(e.message, 200)}\nDone before it:\n${done.join('\n') || '(nothing)'}\nTake a screenshot to see where things stand.`; }
+      }
+      const head = `All ${done.length} steps done (not verified yet).`;
+      if (a.look) { const shot = await actions.screenshot({ look: a.look, app: a.app, foreground: a.foreground }); return { text: `${head}\n\n${shot.text}`, image: shot.image }; }
+      return `${head} Take a screenshot to check the result before telling the owner it worked.`;
     },
     async scroll(a) {
       needGui();
       await focusApp(a);
       const n = Math.max(1, Math.min(50, Number(a.amount) || 5));
       if (background(a)) await bgRun('scroll', a, ['-Amount', String((a.direction === 'up' ? 1 : -1) * n)]);
+      else if (IS_WIN && await fastTry(`W ${(a.direction === 'up' ? 1 : -1) * 120 * n}`)) { /* fast path */ }
       else if (IS_WIN) await ps(psFile('scroll', PS_SCROLL), ['-Amount', String((a.direction === 'up' ? 1 : -1) * 120 * n)]);
       else if (IS_MAC) for (let i = 0; i < n; i++) await run('osascript', ['-e', `tell application "System Events" to key code ${a.direction === 'up' ? 126 : 125}`]);
       else await run('xdotool', ['click', '--repeat', String(n), '--delay', '40', a.direction === 'up' ? '4' : '5']);

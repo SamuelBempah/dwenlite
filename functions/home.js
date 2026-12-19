@@ -7,7 +7,7 @@
 const crypto = require("crypto");
 const routines = require("./routines");
 
-const JOB_TYPES = new Set(["shell", "read_file", "write_file", "list_dir", "system_info", "screenshot", "click", "type_text", "press_key", "scroll", "open_url", "list_windows", "show_home", "browser", "undo", "web_search", "android", "network_scan", "lan_http", "git", "run_tests", "preview_write", "send_file", "fetch_file", "document", "app_ui", "find_files", "pc_health", "github", "clipboard", "pc_control", "reveal_file", "browser_view", "open_app", "fix_antivirus"]);
+const JOB_TYPES = new Set(["shell", "read_file", "write_file", "list_dir", "system_info", "screenshot", "click", "type_text", "press_key", "scroll", "open_url", "list_windows", "show_home", "browser", "undo", "web_search", "android", "network_scan", "lan_http", "git", "run_tests", "preview_write", "send_file", "fetch_file", "document", "app_ui", "find_files", "pc_health", "github", "clipboard", "pc_control", "reveal_file", "browser_view", "open_app", "fix_antivirus", "sequence"]);
 const ONLINE_MS = 25000;
 const MAX_OUTPUT = 150000; // characters stored per job result (a Firestore document must stay under 1 MB)
 
@@ -27,6 +27,7 @@ const HOME_SYSTEM =
   "- If a tool fails, read the error, adapt and try another approach. After three failures, explain what you tried and ask.\n\n" +
   "COMPUTER USE\n" +
   "- SPEED MATTERS: the owner wants fast, direct action. Do not write intros or commentary between steps. When several steps do not depend on each other, call their tools together in one turn. Prefer a keyboard shortcut or a direct command over finding and clicking things. Take a screenshot only when you really need to see the screen, not after every step; one check at the end is usually enough. Never repeat a check you have just done.\n" +
+  "- To do several screen actions in one go use the sequence tool (clicks, typing, key presses, scrolls, waits; add look to check the result at the end). One sequence call is far faster than a separate call for each click or key. On an Android phone use android action steps the same way.\n" +
   "- Call screenshot with a `look` instruction to see the screen. Coordinates in the result are in SCREENSHOT pixels: pass the very same x and y to click.\n" +
   "- Verify with the cheapest check that works: app_ui read or browser read (text lists) before a screenshot. Check after a short run of actions, not after every click. Only if you are unsure what you clicked, look at the screen.\n" +
   "READING A SWITCH OR CHECKBOX: use app_ui read first (it reports the real on/off state). With a screenshot, ask in `look` 'is the X switch on or off?'. If the answer is unsure or says cannot tell, do NOT click and do NOT guess: try app_ui, or take one more shot of just that window (app set). After ANY click on a switch or button you MUST take a fresh screenshot and read the new state before saying it worked; if the owner asks you to check or says it is still off, take a NEW screenshot now and trust it over what you said before (the owner can see the screen, you cannot argue with it). A switch that looks grey or has the knob on the left is OFF. Never report a state you are not sure of, and never click the same spot more than twice.\n\n" +
@@ -99,10 +100,11 @@ const TOOLS = [
   { name: "click", description: "Click at screenshot-pixel coordinates (from the last screenshot).", properties: { device: dev, app, foreground, x: { type: "number" }, y: { type: "number" }, button: { type: "string", enum: ["left", "right"] }, double: { type: "boolean" } }, required: ["x", "y"] },
   { name: "type_text", description: "Type text into the focused field on a device.", properties: { device: dev, app, foreground, text: { type: "string" } }, required: ["text"] },
   { name: "press_key", description: "Press a key or combination, e.g. 'enter', 'tab', 'esc', 'ctrl+c', 'alt+tab', 'ctrl+shift+t', 'f5'.", properties: { device: dev, app, foreground, keys: { type: "string" } }, required: ["keys"] },
+  { name: "sequence", description: "Do SEVERAL screen actions in ONE call, fast, with no pictures in between: clicks (x,y in the last screenshot's pixels), typing, key presses, scrolls and short waits. Use it whenever you already know the next few moves (for example open the Start menu, type a name, press Enter; or fill in a dialog; or press Tab/Enter through a form). Add look (what to check) to also get a description of the screen at the end, so one call both does and verifies. Stops at the first step that fails. Steps: [{action: click, x, y, button, double} | {action: type, text} | {action: key, keys} | {action: scroll, direction, amount} | {action: wait, ms}].", properties: { device: dev, app, foreground, look: { type: "string", description: "Optional: what to check on the screen after the steps." }, steps: { type: "array", items: { type: "object", properties: { action: { type: "string", enum: ["click", "type", "key", "scroll", "wait"] }, x: { type: "number" }, y: { type: "number" }, button: { type: "string", enum: ["left", "right"] }, double: { type: "boolean" }, text: { type: "string" }, keys: { type: "string" }, direction: { type: "string", enum: ["up", "down"] }, amount: { type: "number" }, ms: { type: "number" } }, required: ["action"] } } }, required: ["steps"] },
   { name: "scroll", description: "Scroll the window under the mouse.", properties: { device: dev, app, foreground, direction: { type: "string", enum: ["up", "down"] }, amount: { type: "number", description: "Notches, default 5." } }, required: ["direction"] },
   { name: "list_windows", description: "List the program windows open on a device (titles). Use it to pick the exact `app` to target, and to check that a new browser window opened.", properties: { device: dev }, required: [] },
   { name: "browser", description: "Control YOUR OWN browser on a device: a separate browser that runs in the background and never disturbs the owner's screen. This is the best way to do anything on the web. Actions: open (url), read (page text + a numbered list of clickable/typeable elements), click (element = number from the last read), type (element, text, optional submit=true to press Enter), press (keys, e.g. enter, tab, ctrl+a), scroll (direction), back, tabs, screenshot (look = what to check; only when text is not enough), close. open, click, type, press, scroll and back ALREADY return the updated page (text + numbered elements): do NOT call read after them, read the result you got. Use read only to refresh a page that changed by itself. To do several things at once (fill a form, type then press Enter, click through a menu) use action steps with steps: [{action: click|type|press|scroll|wait, element, text, submit, keys, direction, ms}, ...]: one call instead of many, and the page is read once at the end (if a step makes the page change, the rest are skipped and you get the new page). Set visible=true only if the owner asks to watch.", properties: { show: { type: "boolean", description: "With action screenshot: set true when the owner asked to SEE the page; it is displayed in the chat for them." }, novision: { type: "boolean", description: "With show: set true when the owner only wants the picture (saves cost)." }, device: dev, action: { type: "string", enum: ["open", "read", "click", "type", "press", "scroll", "back", "tabs", "screenshot", "close", "login", "logins", "steps"] }, steps: { type: "array", description: "For action steps: up to 12 actions run in order in one call.", items: { type: "object", properties: { action: { type: "string", enum: ["click", "type", "press", "scroll", "wait"] }, element: { type: "number" }, text: { type: "string" }, submit: { type: "boolean" }, keys: { type: "string" }, direction: { type: "string", enum: ["up", "down"] }, ms: { type: "number" } }, required: ["action"] } }, site: { type: "string", description: "For login: the name of a saved login (see logins). Passwords never pass through you: they stay on the computer and are typed in for you." }, url: { type: "string" }, element: { type: "number", description: "Element number from the last read." }, text: { type: "string" }, submit: { type: "boolean" }, keys: { type: "string" }, direction: { type: "string", enum: ["up", "down"] }, look: { type: "string" }, visible: { type: "boolean" } }, required: ["action"] },
-  { name: "android", description: "Control an Android phone or tablet connected to the device's computer by USB debugging or Wi-Fi debugging, or the phone itself when the device is an Android phone running the helper in Termux (platform android; it controls itself over its own Wireless debugging). Actions: tcpip (a phone connected by USB starts listening on port 5555, so the phone can later connect to itself with no cable and no pairing code), devices (list), setup (download the Android tools if adb is missing), pair (host=ip:port, code=6 digits) and connect (host=ip or ip:port) for Wi-Fi debugging, info, read (list everything on the phone screen as numbered elements, no picture needed: use this first), tap (element number, or x,y), scroll (direction), swipe (x,y,x2,y2), text (type into the focused field, submit=true to press Enter), key (home, back, recents, enter, power, volume_up, volume_down), open_app (package or url), apps (installed apps; text filters), screenshot (look; only when read is not enough), shell (a command on the phone), install (local=.apk path), push/pull (local, remote). After any tap, text, key or scroll the new screen is returned. Messages and purchases still need the owner's go-ahead.", properties: { device: dev, action: { type: "string", enum: ["devices", "setup", "pair", "connect", "disconnect", "info", "read", "tap", "scroll", "swipe", "text", "key", "open_app", "apps", "screenshot", "shell", "install", "push", "pull"] }, serial: { type: "string", description: "Phone serial from devices. Optional when only one phone is connected." }, host: { type: "string" }, code: { type: "string" }, element: { type: "number" }, x: { type: "number" }, y: { type: "number" }, x2: { type: "number" }, y2: { type: "number" }, direction: { type: "string", enum: ["up", "down"] }, duration: { type: "number" }, text: { type: "string" }, submit: { type: "boolean" }, key: { type: "string" }, package: { type: "string" }, url: { type: "string" }, command: { type: "string" }, local: { type: "string" }, remote: { type: "string" }, look: { type: "string" } }, required: ["action"] },
+  { name: "android", description: "Control an Android phone or tablet connected to the device's computer by USB debugging or Wi-Fi debugging, or the phone itself when the device is an Android phone running the helper in Termux (platform android; it controls itself over its own Wireless debugging). Actions: tcpip (a phone connected by USB starts listening on port 5555, so the phone can later connect to itself with no cable and no pairing code), devices (list), setup (download the Android tools if adb is missing), pair (host=ip:port, code=6 digits) and connect (host=ip or ip:port) for Wi-Fi debugging, info, read (list everything on the phone screen as numbered elements, no picture needed: use this first), tap (element number, or x,y), scroll (direction), swipe (x,y,x2,y2), text (type into the focused field, submit=true to press Enter), key (home, back, recents, enter, power, volume_up, volume_down), open_app (package or url), apps (installed apps; text filters), screenshot (look; only when read is not enough), shell (a command on the phone), install (local=.apk path), push/pull (local, remote). After any tap, text, key or scroll the new screen is returned. To do several things in ONE call (tap a field, type, press enter) use action steps with steps: [{action: tap (element, only for the first step, or x,y) | text (text, submit) | key (key) | swipe (x,y,x2,y2) | wait (ms)}]: the screen is read once at the end, which is much faster. Messages and purchases still need the owner's go-ahead.", properties: { device: dev, action: { type: "string", enum: ["devices", "setup", "pair", "connect", "disconnect", "info", "read", "tap", "scroll", "swipe", "text", "key", "open_app", "apps", "screenshot", "shell", "install", "push", "pull", "steps"] }, steps: { type: "array", items: { type: "object", properties: { action: { type: "string", enum: ["tap", "text", "key", "swipe", "wait"] }, element: { type: "number" }, x: { type: "number" }, y: { type: "number" }, x2: { type: "number" }, y2: { type: "number" }, text: { type: "string" }, submit: { type: "boolean" }, key: { type: "string" }, duration: { type: "number" }, ms: { type: "number" } }, required: ["action"] } }, serial: { type: "string", description: "Phone serial from devices. Optional when only one phone is connected." }, host: { type: "string" }, code: { type: "string" }, element: { type: "number" }, x: { type: "number" }, y: { type: "number" }, x2: { type: "number" }, y2: { type: "number" }, direction: { type: "string", enum: ["up", "down"] }, duration: { type: "number" }, text: { type: "string" }, submit: { type: "boolean" }, key: { type: "string" }, package: { type: "string" }, url: { type: "string" }, command: { type: "string" }, local: { type: "string" }, remote: { type: "string" }, look: { type: "string" } }, required: ["action"] },
   { name: "network_scan", description: "List the devices on the same Wi-Fi/local network as the device's computer (phones, TVs, printers, cameras, routers): address, name, and which common services answer (such as android debug on 5555).", properties: { device: dev, ports: { type: "array", items: { type: "number" } } }, required: [] },
   { name: "lan_http", description: "Send an HTTP request from the device's computer to another device on its own network (router page, printer, smart device, local server). Private addresses only. If the device needs a sign-in, pass login with the name of a saved login (see the browser tool's logins action); it is applied on the computer and you never see the password.", properties: { device: dev, url: { type: "string" }, method: { type: "string", enum: ["GET", "POST"] }, body: { type: "string" }, login: { type: "string" } }, required: ["url"] },
   { name: "find_files", description: "Find files on the owner's computer, in the folders they allowed. Search by part of the name (query), words inside the file (text; works in documents, spreadsheets, PDFs and text files), type (ext, like pdf or docx), size (min_mb) or age (older_than_days, newer_than_days). folder narrows it to one place (a full path, or ~Documents, ~Desktop, ~Downloads). Read-only.", properties: { device: dev, query: { type: "string" }, text: { type: "string" }, ext: { type: "string" }, folder: { type: "string" }, min_mb: { type: "number" }, older_than_days: { type: "number" }, newer_than_days: { type: "number" }, max: { type: "number" } }, required: [] },
@@ -468,7 +470,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
   }
 
   // ---- unattended runs (saved routines, on a schedule or on demand) ----
-  const DEVICE_TOOLS = new Set(["document", "app_ui", "run_shell", "read_file", "write_file", "list_dir", "system_info", "screenshot", "click", "type_text", "press_key", "scroll", "open_url", "list_windows", "browser", "android", "network_scan", "lan_http", "git", "run_tests", "find_files", "pc_health", "github", "clipboard", "pc_control", "open_app", "fix_antivirus"]);
+  const DEVICE_TOOLS = new Set(["document", "app_ui", "run_shell", "read_file", "write_file", "list_dir", "system_info", "screenshot", "click", "type_text", "press_key", "scroll", "open_url", "list_windows", "browser", "android", "network_scan", "lan_http", "git", "run_tests", "find_files", "pc_health", "github", "clipboard", "pc_control", "open_app", "fix_antivirus", "sequence"]);
   const MIXED = new Set(["browser", "git", "android", "lan_http", "document", "app_ui", "github", "google_mail", "google_calendar", "google_drive"]);
   async function runTask({ uid, prompt, deviceId, allowActions, watch = false, previous = "", maxSteps = 10, deadline = Date.now() + 360000, framing = "", temperature = 0.2, free = null }) {
     const linked = await googleLinked(uid);
@@ -558,14 +560,15 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     const jref = db.collection("homeJobs").doc();
     await jref.set({ ownerUid: uid, deviceId: dev.id, type, args: jobArgs, summary: "Saved routine", status: "pending", createdAt: Date.now() });
     const limit = Math.min(deadline, Date.now() + (type === "shell" || type === "run_tests" ? 330000 : type === "screenshot" || type === "browser" ? 240000 : type === "fix_antivirus" ? 200000 : type === "send_file" || type === "fetch_file" ? 600000 : 150000)); // reading a picture can take a while on our own model
-    let landed = null; const landedP = new Promise((r) => { landed = r; }); let unsub = null; let live = false;
-    try { unsub = jref.onSnapshot((sn) => { const d = sn.data(); if (d && (d.status === "done" || d.status === "error")) landed(); }, () => {}); live = typeof unsub === "function"; } catch (e) { live = false; } // the answer wakes this up at once; the short timer below is only a safety net
+    let landed = null; const landedP = new Promise((r) => { landed = r; }); let unsub = null; let live = false; let landedData = null;
+    try { unsub = jref.onSnapshot((sn) => { const d = sn.data(); if (d && (d.status === "done" || d.status === "error")) { landedData = d; landed(); } }, () => {}); live = typeof unsub === "function"; } catch (e) { live = false; } // the answer wakes this up at once; the short timer below is only a safety net
     try {
       while (Date.now() < limit) {
         await Promise.race([landedP, new Promise((r) => setTimeout(r, live ? 1000 : JOB_POLL_MS))]);
-        if (shouldStop && (await shouldStop())) { await jref.update({ status: "cancelled", finishedAt: Date.now() }).catch(() => {}); return "Stopped by the owner."; }
-        const j = await jref.get();
-        const st = j.data().status;
+        if (!landedData && shouldStop && (await shouldStop())) { await jref.update({ status: "cancelled", finishedAt: Date.now() }).catch(() => {}); return "Stopped by the owner."; }
+        const jd = landedData || (await jref.get()).data(); // (the answer that woke us up is used as it is: no second read)
+        const j = { data: () => jd };
+        const st = jd.status;
         if (st === "done" || st === "error") {
           if (st === "done" && args.show && onImage && j.data().image) onImage(j.data().image); // a picture the owner asked to see
           return `${st === "error" ? "ERROR: " : ""}${clip(j.data().result || "(no output)", 6000)}${st === "done" && args.show && j.data().image ? "\n[The picture is shown to the owner in the chat. Tell them it is there; do not describe it at length.]" : ""}`;
@@ -1014,13 +1017,14 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     for (const d of devs) if (d.online) db.collection("homeDevices").doc(d.id).update({ viewUntil: Date.now() + 45000 }).catch(() => {}); // wake the computers up now, so the first command does not wait for their slow idle check
     const linkedG = await googleLinked(uid);
     const tools = TOOLS.filter((t) => t.function.name !== "run_js" && (!t.function.name.startsWith("google_") || ctx.googleToken || linkedG));
-    const shouldStop = async () => !!(await ref.get()).data().stop;
+    let liveRun = null; let unsubRun = null; try { unsubRun = ref.onSnapshot((sn) => { liveRun = sn.data() || liveRun; }, () => {}); } catch (e) { unsubRun = null; } // the stop button and the owner's notes arrive here at once, without reading the run again every step
+    const shouldStop = async () => !!(liveRun ? liveRun.stop : (await ref.get()).data().stop);
     let lastSig = ""; let sameRuns = 0; let lastSaid = ""; let stuck = 0; const sigHist = []; const outHist = [];
     try {
       for (; step < run.maxSteps; step++) {
-        const cur = (await ref.get()).data();
+        const cur = liveRun || (await ref.get()).data();
         if (cur.stop) { await finish("stopped", "Stopped."); return; }
-        if (cur.steer && cur.steer.length) { messages.push({ role: "user", content: `[The owner says while you work] ${cur.steer.join(" / ")}` }); await ref.update({ steer: [], steerSeen: cur.steerSent || 0 }); }
+        if (cur.steer && cur.steer.length) { messages.push({ role: "user", content: `[The owner says while you work] ${cur.steer.join(" / ")}` }); if (liveRun) liveRun = { ...liveRun, steer: [] }; await ref.update({ steer: [], steerSeen: cur.steerSent || 0 }); }
         if (run.maxMinutes && Date.now() - (run.startedAt || started) > run.maxMinutes * 60000) { await finish("done", `I reached the ${run.maxMinutes} minute limit you set, so I stopped here. Tell me to carry on if you want me to continue.`); return; }
         if (Date.now() - started > 400000) { // out of time for this turn: save progress and carry on in a fresh one
           await ref.update({ msgs: JSON.stringify(compact(messages)), step, status: "running", trail: JSON.stringify(trail.slice(-40)) });
@@ -1075,8 +1079,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
         const hint = String(args.device || "").toLowerCase();
         const dev = (DEVICE_TOOLS.has(name) || hint) ? pickDevice(devs, hint, null).dev : null;
         const shown = { ...args }; if (shown.content) shown.content = clip(shown.content, 300); if (shown.code) shown.code = clip(shown.code, 300);
-        await emit({ type: "tool_start", id: c.id, name, args: shown, deviceId: dev ? dev.id : "", deviceName: dev ? dev.name : "" });
-        await ref.update({ note: clip(args.summary || "", 120) });
+        const startP = Promise.all([emit({ type: "tool_start", id: c.id, name, args: shown, deviceId: dev ? dev.id : "", deviceName: dev ? dev.name : "" }), ref.update({ note: clip(args.summary || "", 120) })]).catch(() => {}); // (written while the tool already runs)
         let out; let shownImage = "";
         try { out = await execUnattended({ uid, name, args, devs, deviceId: dev ? dev.id : "", allowActions: true, deadline: started + 420000, googleToken: ctx.googleToken, shouldStop, tz: run.tz, projectId: run.projectId, onImage: (img) => { shownImage = img; } }); } catch (e) { out = `Error: ${clip(e.message, 300)}`; }
         // Windows Security blocked it: offer to add Dwenlite to its allowed list (a Windows permission window appears on the computer), then try again
@@ -1092,13 +1095,14 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
         }
         const failed = /^(Error:|ERROR:)/.test(String(out)) || /^Stopped by the owner/.test(String(out));
         if (planOpen) { sincePlan++; if (sincePlan >= 2 && sincePlan % 2 === 0) out = `${out}\n\n[Reminder: update the plan now. Mark finished steps done and the one you are on as doing, so the owner sees progress.]`; }
+        await startP;
         await emit({ type: "tool_end", id: c.id, status: failed ? "error" : "done", output: clip(out, 1500) });
         if (shownImage && shownImage.length < 800000) await emit({ type: "image", id: `img_${c.id}`, image: shownImage, caption: clip(args.summary || args.look || "", 120), deviceName: dev ? dev.name : "" });
         if (name !== "update_plan" && !SERVER_TOOLS.has(name)) trail.push({ name, ok: !failed, what: clip(args.summary || "", 100) });
         return { role: "tool", tool_call_id: c.id, content: clip(out, 7000) };
         };
         // read-only looks (files, folders, system info, searches) that come in the same turn run at the same time
-        const PAR_OK = new Set(["read_file", "list_dir", "system_info", "find_files", "list_windows", "pc_health", "web_search", "read_page"]);
+        const PAR_OK = new Set(["read_file", "list_dir", "system_info", "find_files", "list_windows", "pc_health", "web_search", "read_page", "screenshot", "network_scan"]);
         const answered = new Set();
         const par = calls.filter((c) => PAR_OK.has(c.function.name));
         let parDone = false;
@@ -1161,7 +1165,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     } catch (e) {
       logger.error("cloud chat failed", runId, e.message, e.response ? JSON.stringify(e.response.data || "").slice(0, 400) : "");
       await finish("error", e.response && e.response.status === 402 ? "The AI balance is empty." : "The assistant ran into a problem. Please try again.");
-    }
+    } finally { try { if (unsubRun) unsubRun(); } catch (e) { /* closed */ } }
   }
 
   // a task started from the chat that keeps going on the server, even if the page is closed
@@ -1408,8 +1412,22 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
       }
       case "android": {
         const act = String(a.action || "");
-        if (!["devices", "setup", "pair", "connect", "disconnect", "info", "read", "tap", "scroll", "swipe", "text", "key", "open_app", "apps", "screenshot", "shell", "install", "push", "pull", "tcpip"].includes(act)) return null;
+        if (!["devices", "setup", "pair", "connect", "disconnect", "info", "read", "tap", "scroll", "swipe", "text", "key", "open_app", "apps", "screenshot", "shell", "install", "push", "pull", "tcpip", "steps"].includes(act)) return null;
         const o = { action: act };
+        if (act === "steps") {
+          if (!Array.isArray(a.steps) || !a.steps.length) return null;
+          const steps = [];
+          for (const x of a.steps.slice(0, 12)) {
+            if (!x || typeof x !== "object") return null;
+            if (x.action === "tap") { if (Number.isInteger(x.element) && x.element > 0 && x.element < 1000) steps.push({ action: "tap", element: x.element }); else if (num(x.x, 0, 20000) && num(x.y, 0, 20000)) steps.push({ action: "tap", x: x.x, y: x.y }); else return null; }
+            else if (x.action === "text") { if (typeof x.text !== "string" || !x.text || x.text.length > 500) return null; steps.push({ action: "text", text: x.text, submit: !!x.submit }); }
+            else if (x.action === "key") { if (typeof x.key !== "string" || !/^[\w]{1,40}$/.test(x.key)) return null; steps.push({ action: "key", key: x.key }); }
+            else if (x.action === "swipe") { if (![x.x, x.y, x.x2, x.y2].every((n) => num(n, 0, 20000))) return null; steps.push({ action: "swipe", x: x.x, y: x.y, x2: x.x2, y2: x.y2, duration: num(x.duration, 50, 2000) ? x.duration : 300 }); }
+            else if (x.action === "wait") steps.push({ action: "wait", ms: num(x.ms, 100, 5000) ? x.ms : 500 });
+            else return null;
+          }
+          o.steps = steps;
+        }
         if (typeof a.serial === "string" && /^[\w.:-]{1,60}$/.test(a.serial)) o.serial = a.serial;
         if (act === "pair" || act === "connect" || act === "disconnect") { if (typeof a.host !== "string" || !/^[\w.-]+(:\d{2,5})?$/.test(a.host)) return null; o.host = a.host; if (act === "pair") { if (!/^\d{6}$/.test(String(a.code || ""))) return null; o.code = String(a.code); } }
         if (act === "tap") { if (Number.isInteger(a.element) && a.element > 0 && a.element < 1000) o.element = a.element; else if (num(a.x, 0, 20000) && num(a.y, 0, 20000)) { o.x = a.x; o.y = a.y; } else return null; }
@@ -1494,6 +1512,20 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
       case "screenshot": return { look: clip(a.look || "Describe what is on the screen.", 1000), app: clip(a.app, 80), foreground: !!a.foreground, novision: !!a.novision };
       case "click": return num(a.x, 0, 20000) && num(a.y, 0, 20000) ? { x: a.x, y: a.y, button: a.button === "right" ? "right" : "left", double: !!a.double, app: clip(a.app, 80), foreground: !!a.foreground } : null;
       case "type_text": return typeof a.text === "string" && a.text.length > 0 && a.text.length <= 4000 ? { text: a.text, app: clip(a.app, 80), foreground: !!a.foreground } : null;
+      case "sequence": {
+        if (!Array.isArray(a.steps) || !a.steps.length) return null;
+        const steps = [];
+        for (const x of a.steps.slice(0, 20)) {
+          if (!x || typeof x !== "object") return null;
+          if (x.action === "click") { if (!num(x.x, 0, 20000) || !num(x.y, 0, 20000)) return null; steps.push({ action: "click", x: x.x, y: x.y, button: x.button === "right" ? "right" : "left", double: !!x.double }); }
+          else if (x.action === "type") { if (typeof x.text !== "string" || !x.text || x.text.length > 4000) return null; steps.push({ action: "type", text: x.text }); }
+          else if (x.action === "key") { if (typeof x.keys !== "string" || !/^[\w+\- ]{1,60}$/.test(x.keys)) return null; steps.push({ action: "key", keys: x.keys }); }
+          else if (x.action === "scroll") steps.push({ action: "scroll", direction: x.direction === "up" ? "up" : "down", amount: num(x.amount, 1, 50) ? x.amount : 5 });
+          else if (x.action === "wait") steps.push({ action: "wait", ms: num(x.ms, 100, 8000) ? x.ms : 500 });
+          else return null;
+        }
+        return { steps, look: a.look ? clip(a.look, 1000) : "", app: clip(a.app, 80), foreground: !!a.foreground };
+      }
       case "press_key": return typeof a.keys === "string" && /^[\w+\- ]{1,60}$/.test(a.keys) ? { keys: a.keys, app: clip(a.app, 80), foreground: !!a.foreground } : null;
       case "scroll": return { direction: a.direction === "up" ? "up" : "down", amount: num(a.amount, 1, 50) ? a.amount : 5, app: clip(a.app, 80), foreground: !!a.foreground };
       case "open_url": return typeof a.url === "string" && /^https?:\/\/[^\s]+$/i.test(a.url) && a.url.length <= 2000 ? { url: a.url } : null;
