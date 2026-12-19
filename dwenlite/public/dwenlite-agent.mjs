@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.38.0';
+export const VERSION = '2.39.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -770,7 +770,18 @@ export function createBrowser({ root, api, log, see }) {
     if (r.exceptionDetails) throw new Error('The page raised an error: ' + clip((r.exceptionDetails.exception && r.exceptionDetails.exception.description) || r.exceptionDetails.text, 200));
     return r.result && r.result.value;
   };
-  const settle = async (p, ms = 900) => { await Promise.race([p.once('Page.loadEventFired', 6000), sleep(ms)]); await sleep(300); };
+  // After an action: carry on as soon as the page has gone quiet (loaded, and nothing changing for ~0.2 s), instead of always waiting a fixed 1.5 s. `ms` is the longest it will wait.
+  const settle = async (p, ms = 900) => {
+    const cap = Math.min(5000, Math.max(600, ms + 700));
+    const nav = p.once('Page.loadEventFired', Math.max(cap, 3000)).catch(() => {});
+    await sleep(90); // (a click that navigates starts doing so within a moment)
+    try {
+      await Promise.race([
+        evalJs(p, `new Promise((res) => { const t0 = Date.now(); let last = Date.now(); let mo; try { mo = new MutationObserver(() => { last = Date.now(); }); mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true }); } catch (e) {} const tick = () => { if ((document.readyState === 'complete' && Date.now() - last >= 220) || Date.now() - t0 > ${cap}) { try { mo && mo.disconnect(); } catch (e) {} res(1); } else setTimeout(tick, 40); }; tick(); })`),
+        sleep(cap + 400),
+      ]);
+    } catch { /* the page navigated while we watched: wait for it to finish loading */ await Promise.race([nav, sleep(cap)]); await sleep(250); }
+  };
 
   async function read(p) {
     const r = await evalJs(p, READ_SCRIPT);
@@ -801,6 +812,22 @@ export function createBrowser({ root, api, log, see }) {
     return pt;
   }
 
+  async function runStep(p, a) { // one action of a batch (no page read in between)
+    const act = a.action;
+    if (act === 'click') { const pt = await elementPoint(p, a.element); await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y }); await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 }); await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 }); await settle(p, 700); return; }
+    if (act === 'type') {
+      const ok = await evalJs(p, `(() => { const e = document.querySelector('[data-dw="${Number(a.element)}"]'); if (!e) return false; e.scrollIntoView({ block: 'center' }); e.focus(); if (e.select) { try { e.select(); } catch (x) {} } return true; })()`);
+      if (!ok) throw new Error(`Element ${a.element} was not found.`);
+      await p.send('Input.insertText', { text: String(a.text || '') });
+      if (a.submit) { await press(p, 'enter'); await settle(p, 1200); }
+      return;
+    }
+    if (act === 'press') { await press(p, String(a.keys || 'enter')); await settle(p, 700); return; }
+    if (act === 'scroll') { await evalJs(p, `window.scrollBy(0, ${a.direction === 'up' ? -1 : 1} * Math.round(innerHeight * 0.8))`); await sleep(150); return; }
+    if (act === 'wait') { await sleep(Math.min(5000, Math.max(100, Number(a.ms) || 500))); return; }
+    throw new Error(`"${act}" cannot be used inside steps (use click, type, press, scroll or wait).`);
+  }
+
   async function run(a) {
     const act = a.action;
     if (act === 'close') { await closeAll(); return 'Browser closed.'; }
@@ -827,7 +854,7 @@ export function createBrowser({ root, api, log, see }) {
       const loaded = p.once('Page.loadEventFired', 20000);
       const nav = await p.send('Page.navigate', { url: a.url });
       if (nav.errorText) throw new Error(`Could not open the page: ${nav.errorText}`);
-      await loaded; await sleep(600);
+      await loaded; await settle(p, 500);
       return await read(p);
     }
     if (act === 'read') return await read(p);
@@ -847,12 +874,23 @@ export function createBrowser({ root, api, log, see }) {
       if (a.submit) { await press(p, 'enter'); await settle(p, 1800); }
       return `Filled in the saved login "${a.site}"${a.submit ? ' and pressed Enter' : ''}. (The username and password were typed in without being shown.)\n\n${await read(p)}`;
     }
+    if (act === 'steps') { // several actions in one go (fill a form, search and press Enter...): one round trip instead of one per action
+      const list = (Array.isArray(a.steps) ? a.steps : []).slice(0, 12); const done = [];
+      for (let i = 0; i < list.length; i++) {
+        const st = list[i]; const before = await evalJs(p, 'location.href').catch(() => '');
+        try { await runStep(p, st); done.push(`${i + 1}. ${st.action}${st.element ? ' [' + st.element + ']' : ''}: ok`); }
+        catch (e) { return `Step ${i + 1} (${st.action}) failed: ${clip(e.message, 200)}\nDone so far:\n${done.join('\n') || '(nothing)'}\n\n${await read(p)}`; }
+        const now = await evalJs(p, 'location.href').catch(() => before);
+        if (now !== before && i < list.length - 1) return `Steps done: ${done.length}. The page changed after step ${i + 1}, so the remaining ${list.length - 1 - i} step(s) were NOT run (the element numbers are new now). Continue from this page:\n\n${await read(p)}`;
+      }
+      return `All ${done.length} steps done.\n\n${await read(p)}`;
+    }
     if (act === 'click') {
       const pt = await elementPoint(p, a.element);
       await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
       await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
       await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
-      await settle(p, 1200);
+      await settle(p, 1000);
       return await read(p);
     }
     if (act === 'type') {
@@ -863,7 +901,7 @@ export function createBrowser({ root, api, log, see }) {
       return await read(p);
     }
     if (act === 'press') { await press(p, a.keys); await settle(p, 900); return await read(p); }
-    if (act === 'scroll') { await evalJs(p, `window.scrollBy(0, ${a.direction === 'up' ? -1 : 1} * Math.round(innerHeight * 0.8))`); await sleep(300); return await read(p); }
+    if (act === 'scroll') { await evalJs(p, `window.scrollBy(0, ${a.direction === 'up' ? -1 : 1} * Math.round(innerHeight * 0.8))`); await sleep(150); return await read(p); }
     if (act === 'back') { await evalJs(p, 'history.back()'); await settle(p, 1200); return await read(p); }
     if (act === 'screenshot') {
       const shot = await p.send('Page.captureScreenshot', { format: 'jpeg', quality: 60 });

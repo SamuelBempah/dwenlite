@@ -61,6 +61,12 @@ const HOME_SYSTEM =
   "- To start a program for the owner use the open_app tool (never Start-Process or a plain command): it opens behind everything else and leaves their own window in front, so they are not disturbed. Then work in it in the background with its name as app. Use mode small only if they want to watch it.\n\n" +
   "DOCUMENTS AND PROGRAMS\n" +
   "- To make or read Word, Excel, PDF or CSV files use the document tool: it writes real files directly. Do not drive Word or Excel through the screen for that. For other Windows programs use app_ui (read, then click/type by number) before screenshots.\n\n" +
+  "WORK LIKE A PRO (speed and not going in circles)\n" +
+  "- Think once, then act: plan the whole job, then do the steps in big batches. In the browser use action steps to fill a form or search in ONE call. Several independent tools in one turn run at the same time.\n" +
+  "- A browser action (open, click, type, press, scroll, back, steps) already returns the new page: read that result. Never call read right after it, and never read or screenshot the same thing twice in a row.\n" +
+  "- Go straight to the target: use direct web addresses (a site's own search or deep link, for example a URL with ?q=) instead of clicking through menus, and commands or shortcuts instead of clicks.\n" +
+  "- If a step fails or gives the same result twice, CHANGE the method (another tool, another route, a command, a fresh look at the screen). Do not retry the same thing, and do not repeat your last message.\n" +
+  "- Do not narrate between steps. Keep going until the goal is reached or something only the owner can do blocks you (then say exactly what, once, and stop). Never stop halfway silently: if you must stop, say what is done and what is left.\n\n" +
   "WEB AND BROWSER\n" +
   "- To sign in to a website use browser action logins (names only), open the sign-in page, then action login with site=<name>. You never see or type passwords. If no login is saved, tell the owner to add one on the computer with: node dwenlite-agent.mjs vault add\n" +
   "- For facts, news or documentation use web_search then read_page. Never open google.com in the browser to search (it blocks automated browsers): web_search already covers it. If a page shows a bot check, switch to another site instead of retrying. To DO things on a website (log in, fill forms, click) use the browser tool: open, read, then click/type by element number, and read again. Prefer the browser tool over screenshots and mouse clicks.\n" +
@@ -95,7 +101,7 @@ const TOOLS = [
   { name: "press_key", description: "Press a key or combination, e.g. 'enter', 'tab', 'esc', 'ctrl+c', 'alt+tab', 'ctrl+shift+t', 'f5'.", properties: { device: dev, app, foreground, keys: { type: "string" } }, required: ["keys"] },
   { name: "scroll", description: "Scroll the window under the mouse.", properties: { device: dev, app, foreground, direction: { type: "string", enum: ["up", "down"] }, amount: { type: "number", description: "Notches, default 5." } }, required: ["direction"] },
   { name: "list_windows", description: "List the program windows open on a device (titles). Use it to pick the exact `app` to target, and to check that a new browser window opened.", properties: { device: dev }, required: [] },
-  { name: "browser", description: "Control YOUR OWN browser on a device: a separate browser that runs in the background and never disturbs the owner's screen. This is the best way to do anything on the web. Actions: open (url), read (page text + a numbered list of clickable/typeable elements), click (element = number from the last read), type (element, text, optional submit=true to press Enter), press (keys, e.g. enter, tab, ctrl+a), scroll (direction), back, tabs, screenshot (look = what to check; only when text is not enough), close. After open or click always call read to see the result. Set visible=true only if the owner asks to watch.", properties: { show: { type: "boolean", description: "With action screenshot: set true when the owner asked to SEE the page; it is displayed in the chat for them." }, novision: { type: "boolean", description: "With show: set true when the owner only wants the picture (saves cost)." }, device: dev, action: { type: "string", enum: ["open", "read", "click", "type", "press", "scroll", "back", "tabs", "screenshot", "close", "login", "logins"] }, site: { type: "string", description: "For login: the name of a saved login (see logins). Passwords never pass through you: they stay on the computer and are typed in for you." }, url: { type: "string" }, element: { type: "number", description: "Element number from the last read." }, text: { type: "string" }, submit: { type: "boolean" }, keys: { type: "string" }, direction: { type: "string", enum: ["up", "down"] }, look: { type: "string" }, visible: { type: "boolean" } }, required: ["action"] },
+  { name: "browser", description: "Control YOUR OWN browser on a device: a separate browser that runs in the background and never disturbs the owner's screen. This is the best way to do anything on the web. Actions: open (url), read (page text + a numbered list of clickable/typeable elements), click (element = number from the last read), type (element, text, optional submit=true to press Enter), press (keys, e.g. enter, tab, ctrl+a), scroll (direction), back, tabs, screenshot (look = what to check; only when text is not enough), close. open, click, type, press, scroll and back ALREADY return the updated page (text + numbered elements): do NOT call read after them, read the result you got. Use read only to refresh a page that changed by itself. To do several things at once (fill a form, type then press Enter, click through a menu) use action steps with steps: [{action: click|type|press|scroll|wait, element, text, submit, keys, direction, ms}, ...]: one call instead of many, and the page is read once at the end (if a step makes the page change, the rest are skipped and you get the new page). Set visible=true only if the owner asks to watch.", properties: { show: { type: "boolean", description: "With action screenshot: set true when the owner asked to SEE the page; it is displayed in the chat for them." }, novision: { type: "boolean", description: "With show: set true when the owner only wants the picture (saves cost)." }, device: dev, action: { type: "string", enum: ["open", "read", "click", "type", "press", "scroll", "back", "tabs", "screenshot", "close", "login", "logins", "steps"] }, steps: { type: "array", description: "For action steps: up to 12 actions run in order in one call.", items: { type: "object", properties: { action: { type: "string", enum: ["click", "type", "press", "scroll", "wait"] }, element: { type: "number" }, text: { type: "string" }, submit: { type: "boolean" }, keys: { type: "string" }, direction: { type: "string", enum: ["up", "down"] }, ms: { type: "number" } }, required: ["action"] } }, site: { type: "string", description: "For login: the name of a saved login (see logins). Passwords never pass through you: they stay on the computer and are typed in for you." }, url: { type: "string" }, element: { type: "number", description: "Element number from the last read." }, text: { type: "string" }, submit: { type: "boolean" }, keys: { type: "string" }, direction: { type: "string", enum: ["up", "down"] }, look: { type: "string" }, visible: { type: "boolean" } }, required: ["action"] },
   { name: "android", description: "Control an Android phone or tablet connected to the device's computer by USB debugging or Wi-Fi debugging, or the phone itself when the device is an Android phone running the helper in Termux (platform android; it controls itself over its own Wireless debugging). Actions: tcpip (a phone connected by USB starts listening on port 5555, so the phone can later connect to itself with no cable and no pairing code), devices (list), setup (download the Android tools if adb is missing), pair (host=ip:port, code=6 digits) and connect (host=ip or ip:port) for Wi-Fi debugging, info, read (list everything on the phone screen as numbered elements, no picture needed: use this first), tap (element number, or x,y), scroll (direction), swipe (x,y,x2,y2), text (type into the focused field, submit=true to press Enter), key (home, back, recents, enter, power, volume_up, volume_down), open_app (package or url), apps (installed apps; text filters), screenshot (look; only when read is not enough), shell (a command on the phone), install (local=.apk path), push/pull (local, remote). After any tap, text, key or scroll the new screen is returned. Messages and purchases still need the owner's go-ahead.", properties: { device: dev, action: { type: "string", enum: ["devices", "setup", "pair", "connect", "disconnect", "info", "read", "tap", "scroll", "swipe", "text", "key", "open_app", "apps", "screenshot", "shell", "install", "push", "pull"] }, serial: { type: "string", description: "Phone serial from devices. Optional when only one phone is connected." }, host: { type: "string" }, code: { type: "string" }, element: { type: "number" }, x: { type: "number" }, y: { type: "number" }, x2: { type: "number" }, y2: { type: "number" }, direction: { type: "string", enum: ["up", "down"] }, duration: { type: "number" }, text: { type: "string" }, submit: { type: "boolean" }, key: { type: "string" }, package: { type: "string" }, url: { type: "string" }, command: { type: "string" }, local: { type: "string" }, remote: { type: "string" }, look: { type: "string" } }, required: ["action"] },
   { name: "network_scan", description: "List the devices on the same Wi-Fi/local network as the device's computer (phones, TVs, printers, cameras, routers): address, name, and which common services answer (such as android debug on 5555).", properties: { device: dev, ports: { type: "array", items: { type: "number" } } }, required: [] },
   { name: "lan_http", description: "Send an HTTP request from the device's computer to another device on its own network (router page, printer, smart device, local server). Private addresses only. If the device needs a sign-in, pass login with the name of a saved login (see the browser tool's logins action); it is applied on the computer and you never see the password.", properties: { device: dev, url: { type: "string" }, method: { type: "string", enum: ["GET", "POST"] }, body: { type: "string" }, login: { type: "string" } }, required: ["url"] },
@@ -963,6 +969,16 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     for (let i = 0; i < msgs.length - 8; i++) { const m = msgs[i]; if (m.role === "tool" && m.content.length > 400) { m.content = m.content.slice(0, 350) + "\n...[shortened to save space]"; changed = true; } }
     return changed;
   }
+  // Only the newest page snapshot (page text + element list) stays in full: older ones are cut to their title and address, so the conversation stays small, each step is faster and cheaper, and the assistant is not distracted by stale pages
+  function shrinkPages(msgs) {
+    let last = -1; for (let i = msgs.length - 1; i >= 0; i--) { const m = msgs[i]; if (m.role === "tool" && typeof m.content === "string" && /(^|\n\n)PAGE: /.test(m.content)) { last = i; break; } }
+    for (let i = 0; i < last; i++) {
+      const m = msgs[i]; if (m.role !== "tool" || typeof m.content !== "string" || m.content.length < 700) continue;
+      const k = m.content.search(/(^|\n\n)PAGE: /); if (k < 0) continue;
+      const head = m.content.slice(0, k).trim(); const lines = m.content.slice(k).trim().split("\n").slice(0, 2).join(" | ");
+      m.content = `${head ? head + "\n" : ""}${lines}\n[older page snapshot removed to keep things fast; the newest one is below]`;
+    }
+  }
   async function recordUsage(tokens) {
     if (!tokens || !tokens.calls) return;
     const day = new Date().toISOString().slice(0, 10); const ref = db.collection("homeUsage").doc(`ai_${day}`);
@@ -999,7 +1015,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     const linkedG = await googleLinked(uid);
     const tools = TOOLS.filter((t) => t.function.name !== "run_js" && (!t.function.name.startsWith("google_") || ctx.googleToken || linkedG));
     const shouldStop = async () => !!(await ref.get()).data().stop;
-    let lastSig = ""; let sameRuns = 0; let lastSaid = "";
+    let lastSig = ""; let sameRuns = 0; let lastSaid = ""; let stuck = 0; const sigHist = []; const outHist = [];
     try {
       for (; step < run.maxSteps; step++) {
         const cur = (await ref.get()).data();
@@ -1010,7 +1026,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
           await ref.update({ msgs: JSON.stringify(compact(messages)), step, status: "running", trail: JSON.stringify(trail.slice(-40)) });
           try { await enqueueTask({ runId, googleToken: ctx.googleToken || "" }); return; } catch (e) { await finish("error", "The task took too long and could not be continued."); return; }
         }
-        trimOld(messages); messages = repairMsgs(messages);
+        shrinkPages(messages); trimOld(messages); messages = repairMsgs(messages);
         const askDeepseek = (eng) => axios.post("https://api.deepseek.com/chat/completions", { model: eng, messages, tools, tool_choice: "auto", max_tokens: Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 4000 : 0), ...(eng === "deepseek-reasoner" ? {} : { temperature: 0.3, frequency_penalty: 0.3 }) }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: eng === "deepseek-reasoner" ? 280000 : 150000 });
         const orModel = real(CHAT_MODEL.value()); const orOn = !!(orModel && real(OPENROUTER_API_KEY.value()) && Date.now() > orDownUntil && !(await overBudget()));
         const ask = async (eng) => {
@@ -1029,7 +1045,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
         try { r = await ask(engine); }
         catch (e) { if (engine !== "deepseek-chat" && e.response && e.response.status >= 400 && e.response.status < 500 && e.response.status !== 402 && e.response.status !== 429) { engine = "deepseek-chat"; mcfg = { ...mcfg, name: `${mcfg.name} (standard mode)` }; logger.warn("deep model refused the request, using the standard one", e.response.status); r = await ask(engine); } else if (e.response && [400, 413, 422].includes(e.response.status)) { logger.warn("AI refused the conversation, shortening it and retrying", runId, e.response.status, JSON.stringify(e.response.data || "").slice(0, 300)); messages = repairMsgs(shrinkMsgs(messages)); r = await ask(engine); } else throw e; }
         const u = r.data.usage || {}; if (u.prompt_cache_hit_tokens == null && u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens != null) u.prompt_cache_hit_tokens = u.prompt_tokens_details.cached_tokens; tokens.calls++; if (r.config && /openrouter\.ai/.test(String(r.config.url || ""))) { tokens.orCalls++; tokens.orCost += Number(u.cost) || 0; noteSpend(u.cost); } tokens.input += Number(u.prompt_tokens) || 0; tokens.cached += Number(u.prompt_cache_hit_tokens) || 0; tokens.output += Number(u.completion_tokens) || 0;
-        const stepPts = (await pointsFor({ input: u.prompt_tokens, cached: u.prompt_cache_hit_tokens, output: u.completion_tokens })) * mcfg.mult * ecfg.mult; ptsTotal += stepPts; await ref.update({ points: ptsTotal }).catch(() => {});
+        const stepPts = (await pointsFor({ input: u.prompt_tokens, cached: u.prompt_cache_hit_tokens, output: u.completion_tokens })) * mcfg.mult * ecfg.mult; ptsTotal += stepPts;
         const pay = await charge(uid, stepPts, { coins: !!run.payCoins });
         if (!pay.ok) { await finish("done", "I have used up your allowance for now, so I am stopping here. It refills in a few hours, or you can keep going with G coins."); return; }
         const msg = r.data.choices[0].message || {};
@@ -1039,13 +1055,20 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
         if (said && said !== lastSaid) await emit({ type: "text", text: clip(msg.content, 12000) });
         if (said) lastSaid = said;
         if (!calls.length) { await finish("done", said); return; }
-        // loop guard: the same tool call(s) again and again means it is stuck, so stop it repeating itself
+        // loop guard: the same call again and again with the same result, or two calls swapping back and forth with nothing new, means it is stuck.
+        // It is nudged to change its approach (twice, with a reminder of what was already tried) before it is stopped, and it is never stopped while the results keep changing.
         const sig = calls.map((c) => `${c.function.name}:${c.function.arguments}`).join("|");
         sameRuns = sig === lastSig ? sameRuns + 1 : 0; lastSig = sig;
-        if (sameRuns >= 4) { await finish("done", said ? `${said}\n\n(I kept repeating the same step, so I stopped. Tell me what to try differently.)` : "I kept repeating the same step without getting anywhere, so I stopped. Tell me what to try differently, or what you can see on your side."); return; }
-        if (sameRuns >= 2) {
-          for (const c of calls) messages.push({ role: "tool", tool_call_id: c.id, content: "Not run: you already made this exact call several times with the same result. Do NOT repeat it or repeat your last message. Try a different approach, or tell the owner plainly what is blocking you and stop." });
-          await ref.update({ step: step + 1, msgs: JSON.stringify(compact(messages)), trail: JSON.stringify(trail.slice(-40)) });
+        sigHist.push(sig); if (sigHist.length > 8) sigHist.shift();
+        const cycling = sigHist.length >= 6 && outHist.length >= 5 && new Set(sigHist.slice(-6)).size <= 2 && new Set(outHist.slice(-5)).size <= 2;
+        if (sameRuns >= 2 || cycling) {
+          stuck++;
+          const tried = trail.slice(-10).map((t) => `${t.name}${t.what ? ` (${t.what})` : ""}${t.ok ? "" : " - failed"}`).join("; ");
+          if (stuck >= 4) { await finish("done", `${said ? said + "\n\n" : ""}I got stuck going in circles, so I stopped instead of wasting your time.${tried ? ` What I tried: ${tried}.` : ""} Tell me what to try differently, or what you can see on your side.`); return; }
+          for (const c of calls) messages.push({ role: "tool", tool_call_id: c.id, content: "Not run: this is the same step with the same result as before." });
+          messages.push({ role: "user", content: `[System note] You are going in circles: the same step keeps giving the same result. Do NOT repeat it and do not repeat your last message. Already tried: ${tried || "(see above)"}. Pick a clearly DIFFERENT approach now: another tool, a keyboard shortcut, a command instead of clicking, a direct web address instead of clicking through menus, or a fresh screenshot to see what is really on screen. ${stuck >= 2 ? "If you are blocked by something only the owner can do (a sign-in, a permission, a decision), say exactly what in one short message and stop." : ""}` });
+          sigHist.length = 0; outHist.length = 0; sameRuns = 1; /* the same call again straight after the nudge is not run at all */
+          await ref.update({ points: ptsTotal, step: step + 1, msgs: JSON.stringify(compact(messages)), trail: JSON.stringify(trail.slice(-40)) });
           continue;
         }
         const generic = async (c, args, name) => {
@@ -1131,7 +1154,8 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
           }
           messages.push(await generic(c, args, name));
         }
-        await ref.update({ step: step + 1, msgs: JSON.stringify(compact(messages)), trail: JSON.stringify(trail.slice(-40)) });
+        { const outs = messages.slice(-calls.length).map((m) => String(m.content || "")).join("|"); const oh = crypto.createHash("md5").update(outs).digest("hex"); if (sameRuns > 0 && outHist.length && outHist[outHist.length - 1] !== oh) sameRuns = 0; /* same call but a new result: that is progress, not a loop */ outHist.push(oh); if (outHist.length > 8) outHist.shift(); }
+        await ref.update({ points: ptsTotal, step: step + 1, msgs: JSON.stringify(compact(messages)), trail: JSON.stringify(trail.slice(-40)) });
       }
       await finish("done", (messages.slice().reverse().find((m) => m.role === "assistant" && m.content) || {}).content || "I stopped after many steps. Tell me to carry on if you want me to continue.");
     } catch (e) {
@@ -1441,8 +1465,23 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
       case "undo": return typeof a.id === "string" && /^[\w-]{3,40}$/.test(a.id) ? { id: a.id } : null;
       case "browser": {
         const act = String(a.action || "");
-        if (!["open", "read", "click", "type", "press", "scroll", "back", "tabs", "screenshot", "close", "login", "logins"].includes(act)) return null;
+        if (!["open", "read", "click", "type", "press", "scroll", "back", "tabs", "screenshot", "close", "login", "logins", "steps"].includes(act)) return null;
         const out = { action: act, visible: !!a.visible };
+        if (act === "steps") {
+          if (!Array.isArray(a.steps) || !a.steps.length) return null;
+          const steps = [];
+          for (const x of a.steps.slice(0, 12)) {
+            if (!x || typeof x !== "object" || !["click", "type", "press", "scroll", "wait"].includes(x.action)) return null;
+            const o2 = { action: x.action };
+            if (x.action === "click" || x.action === "type") { if (!Number.isInteger(x.element) || x.element < 1 || x.element > 9999) return null; o2.element = x.element; }
+            if (x.action === "type") { if (typeof x.text !== "string" || x.text.length > 4000) return null; o2.text = x.text; o2.submit = !!x.submit; }
+            if (x.action === "press") { if (typeof x.keys !== "string" || !/^[\w+\- ]{1,60}$/.test(x.keys)) return null; o2.keys = x.keys; }
+            if (x.action === "scroll") o2.direction = x.direction === "up" ? "up" : "down";
+            if (x.action === "wait") o2.ms = Math.max(100, Math.min(5000, Number(x.ms) || 500));
+            steps.push(o2);
+          }
+          out.steps = steps;
+        }
         if (act === "login") { if (typeof a.site !== "string" || !/^[\w .-]{1,40}$/.test(a.site)) return null; out.site = a.site; out.submit = !!a.submit; }
         if (act === "open") { if (typeof a.url !== "string" || !/^https?:\/\/[^\s]+$/i.test(a.url) || a.url.length > 2000) return null; out.url = a.url; }
         if (act === "click" || act === "type") { if (!Number.isInteger(a.element) || a.element < 1 || a.element > 9999) return null; out.element = a.element; }
@@ -1637,7 +1676,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
               const { system } = await buildSystemPrompt(owner);
               const msgs = [{ role: "system", content: system }, { role: "user", content: text }];
               const rref = db.collection("homeRuns").doc();
-              await rref.set({ ownerUid: owner, kind: "chat", quick: true, name: text.slice(0, 60), prompt: text, chatId: "", status: "queued", text: "", createdAt: Date.now(), finishedAt: 0, eventCount: 0, step: 0, maxSteps: 20, baseLen: msgs.length, msgs: JSON.stringify(compact(msgs)), stop: false, steer: [], note: "", lastPoll: 0 });
+              await rref.set({ ownerUid: owner, kind: "chat", quick: true, name: text.slice(0, 60), prompt: text, chatId: "", status: "queued", text: "", createdAt: Date.now(), finishedAt: 0, eventCount: 0, step: 0, maxSteps: 40, baseLen: msgs.length, msgs: JSON.stringify(compact(msgs)), stop: false, steer: [], note: "", lastPoll: 0 });
               try { await enqueueTask({ runId: rref.id, googleToken: "" }); } catch (e) { await rref.update({ status: "error", text: "queue unavailable" }); return res.status(503).json({ error: "The cloud helper is not available." }); }
               return res.status(200).json({ ok: true, runId: rref.id });
             }
