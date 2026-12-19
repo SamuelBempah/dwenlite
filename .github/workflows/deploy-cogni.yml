@@ -1,0 +1,38 @@
+name: Deploy Cogni (functions and relay)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['functions/**', 'relay/**']
+
+jobs:
+  functions:
+    runs-on: ubuntu-latest
+    concurrency: deploy-functions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: functions
+      - name: Deploy Firebase functions
+        env:
+          SA_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          printf '%s' "$SA_JSON" > "$RUNNER_TEMP/sa.json"
+          export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/sa.json"
+          npx --yes firebase-tools@latest deploy --only functions --project leumas-decipher-softwares --non-interactive
+          rm -f "$RUNNER_TEMP/sa.json"
+
+  relay:
+    runs-on: ubuntu-latest
+    concurrency: deploy-relay
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      - run: flyctl deploy --ha=false --remote-only
+        working-directory: relay
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_RELAY_TOKEN }}
