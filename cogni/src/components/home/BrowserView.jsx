@@ -24,7 +24,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
   const stageRef = useRef(null);
   const drag = useRef(null); const composing = useRef(false);
   const [control, setControl] = useState(false); // screen only: taps become real clicks and typing goes to the computer
-  const [quality, setQuality] = useState('auto'); const [level, setLevel] = useState(2); const [link, setLink] = useState('ok'); const [ping, setPing] = useState(null);
+  const [quality, setQuality] = useState(() => { try { const q = localStorage.getItem('dw-quality'); return q === 'auto' ? 'auto' : q != null && q !== '' && Number(q) >= 0 && Number(q) <= 3 ? Number(q) : 3; } catch { return 3; } }); const [level, setLevel] = useState(2); const [link, setLink] = useState('ok'); const [ping, setPing] = useState(null);
   const [diag, setDiag] = useState(''); const framesRef = useRef(0); const rttRef = useRef(null); const last = useRef({ t: Date.now(), n: 0 });
   const [pad, setPad] = useState(() => { try { return localStorage.getItem('dw-pad') !== '0' && window.matchMedia('(pointer: coarse)').matches; } catch { return true; } }); // touchpad mode: a finger moves a small pointer instead of tapping on the tiny picture
   const [cur, setCur] = useState({ u: 0.5, v: 0.5 }); const curRef = useRef({ u: 0.5, v: 0.5 }); const pads = useRef(new Map()); const padT = useRef(null); const padMove = useRef(0);
@@ -33,7 +33,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
 
   useEffect(() => {
     const w = watchLive({
-      deviceId: device.id, kind,
+      deviceId: device.id, kind, quality,
       onFrame: (r) => { framesRef.current++; metaRef.current = r.meta; if (r.meta && r.meta.url) setAddr((a0) => (editingRef.current ? a0 : r.meta.url)); setSlow(false); setErr(''); setFrame({ ...r.meta, image: r.image || '', src: r.src || '' }); },
       onWaiting: (ms, n) => { if (n >= 2) setSlow(true); },
       onError: (m) => setErr(m),
@@ -182,7 +182,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
           {mons && <Tap onClick={nextMon} aria-label="Switch screen" className="flex h-8 items-center gap-1 rounded-full bg-sky-600 px-2.5 text-xs font-semibold text-white hover:bg-sky-500"><Monitor size={14} /> {monNow + 1}/{mons.length}</Tap>}
           {control && <Tap onClick={() => { const n = !pad; setPad(n); try { localStorage.setItem('dw-pad', n ? '1' : '0'); } catch { /* ignore */ } }} aria-label={pad ? 'Switch to tap mode' : 'Switch to touchpad mode'} className={`flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-semibold ${pad ? 'bg-violet-600 text-white' : 'bg-white/10 text-slate-200 hover:bg-white/20'}`}>{pad ? <Mouse size={14} /> : <MousePointerClick size={14} />} {pad ? 'Touchpad' : 'Tap'}</Tap>}
           {control && <Tap onClick={() => { resetTyper(); typeRef.current && typeRef.current.focus(); }} aria-label="Keyboard" className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"><Keyboard size={15} /></Tap>}
-          <Tap onClick={() => { const order = ['auto', 0, 1, 2, 3]; const next = order[(order.indexOf(quality) + 1) % order.length]; setQuality(next); live.current && live.current.setQuality(next); }} aria-label="Picture quality" className="flex h-8 items-center gap-1 rounded-full bg-white/10 px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/20"><Signal size={13} /> {quality === 'auto' ? `Auto · ${QUALITY_NAMES[level]}` : QUALITY_NAMES[quality]}</Tap>
+          <Tap onClick={() => { const order = ['auto', 0, 1, 2, 3]; const next = order[(order.indexOf(quality) + 1) % order.length]; setQuality(next); try { localStorage.setItem('dw-quality', String(next)); } catch { /* ignore */ } live.current && live.current.setQuality(next); }} aria-label="Picture quality" className="flex h-8 items-center gap-1 rounded-full bg-white/10 px-2.5 text-xs font-semibold text-slate-200 hover:bg-white/20"><Signal size={13} /> {quality === 'auto' ? `Auto · ${QUALITY_NAMES[level]}` : QUALITY_NAMES[quality]}</Tap>
           <button onClick={onClose} aria-label="Close"><X size={22} className="text-slate-300" /></button>
         </div>
       ) : (
@@ -197,7 +197,7 @@ export default function BrowserView({ device, kind = 'browser', reason, onClose,
             </div>
           </form>
           <Tap onClick={() => { const n = !pad; setPad(n); try { localStorage.setItem('dw-pad', n ? '1' : '0'); } catch { /* ignore */ } }} aria-label={pad ? 'Switch to tap mode' : 'Switch to mouse mode'} className={`flex h-8 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-semibold ${pad ? 'bg-violet-600 text-white' : 'bg-white/10 text-slate-200 hover:bg-white/20'}`}>{pad ? <Mouse size={14} /> : <MousePointerClick size={14} />} {pad ? 'Mouse' : 'Tap'}</Tap>
-          <Tap onClick={() => { const order = ['auto', 0, 1, 2, 3]; const next = order[(order.indexOf(quality) + 1) % order.length]; setQuality(next); live.current && live.current.setQuality(next); }} aria-label="Picture quality" className="flex h-8 shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 text-[11px] font-semibold text-slate-200 hover:bg-white/20"><Signal size={12} /> {quality === 'auto' ? 'Auto' : QUALITY_NAMES[quality]}</Tap>
+          <Tap onClick={() => { const order = ['auto', 0, 1, 2, 3]; const next = order[(order.indexOf(quality) + 1) % order.length]; setQuality(next); try { localStorage.setItem('dw-quality', String(next)); } catch { /* ignore */ } live.current && live.current.setQuality(next); }} aria-label="Picture quality" className="flex h-8 shrink-0 items-center gap-1 rounded-full bg-white/10 px-2 text-[11px] font-semibold text-slate-200 hover:bg-white/20"><Signal size={12} /> {quality === 'auto' ? 'Auto' : QUALITY_NAMES[quality]}</Tap>
           {onDone && <Tap onClick={onDone} className="flex shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-semibold hover:bg-emerald-500"><Check size={14} /> Done</Tap>}
           <button onClick={onClose} aria-label="Close" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full hover:bg-white/10"><X size={18} className="text-slate-300" /></button>
         </div>

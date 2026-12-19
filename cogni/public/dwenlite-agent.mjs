@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.43.0';
+export const VERSION = '2.45.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -828,6 +828,39 @@ export function createBrowser({ root, api, log, see }) {
     await p.send('Input.dispatchKeyEvent', { ...base, type: 'keyUp' });
   }
 
+  const ptr = { x: 10, y: 10, down: false, btn: 'left' }; let vpC = null;
+  const vpSize = async (p) => { if (!vpC || Date.now() - vpC.t > 2000) { const v = await evalJs(p, '[innerWidth,innerHeight]'); vpC = { t: Date.now(), w: Math.max(2, v[0] || 1280), h: Math.max(2, v[1] || 900) }; } return vpC; };
+  // ---- the assistant's own mouse: a visible pointer in the page (it shows in the live view and in screenshots), real mouse movement, clicks, drags and wheel turns ----
+  const CURSOR_JS = (x, y, kind) => `(() => { let c = document.getElementById('__dw_cur'); if (!c) { c = document.createElement('div'); c.id = '__dw_cur'; c.setAttribute('aria-hidden', 'true'); c.style.cssText = 'position:fixed;left:0;top:0;width:24px;height:24px;z-index:2147483647;pointer-events:none;transition:transform .16s ease-out;transform:translate(-80px,-80px);filter:drop-shadow(0 1px 2px rgba(0,0,0,.55))'; c.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24"><path d="M4 3l14 9-6.4 1.5L8.6 20z" fill="#7c3aed" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>'; document.documentElement.appendChild(c); } c.style.transform = 'translate(${Math.round(x)}px,${Math.round(y)}px)'; if (${kind ? 1 : 0}) { const r = document.createElement('div'); r.style.cssText = 'position:fixed;left:${Math.round(x) - 14}px;top:${Math.round(y) - 14}px;width:28px;height:28px;border-radius:50%;border:3px solid ${kind === 'right' ? '#f59e0b' : '#7c3aed'};z-index:2147483646;pointer-events:none;opacity:.9;transition:transform .45s ease-out,opacity .45s ease-out'; document.documentElement.appendChild(r); requestAnimationFrame(() => { r.style.transform = 'scale(2)'; r.style.opacity = '0'; }); setTimeout(() => r.remove(), 600); } })()`;
+  const mdisp = (p, type, x, y, extra) => p.send('Input.dispatchMouseEvent', { type, x: Math.round(x), y: Math.round(y), ...extra });
+  async function moveTo(p, x, y) { // glide to the spot in a few steps, like a hand would, so hover menus and tooltips open
+    const f = { x: ptr.x, y: ptr.y }; const n = Math.max(1, Math.min(5, Math.round(Math.hypot(x - f.x, y - f.y) / 160)));
+    evalJs(p, CURSOR_JS(x, y, '')).catch(() => {});
+    for (let i = 1; i <= n; i++) await mdisp(p, 'mouseMoved', f.x + ((x - f.x) * i) / n, f.y + ((y - f.y) * i) / n, { button: 'none', buttons: ptr.down ? 1 : 0 });
+    ptr.x = x; ptr.y = y;
+  }
+  async function mouseClick(p, x, y, button = 'left', count = 1) {
+    await moveTo(p, x, y); evalJs(p, CURSOR_JS(x, y, button)).catch(() => {});
+    const bits = button === 'right' ? 2 : button === 'middle' ? 4 : 1;
+    for (let i = 1; i <= count; i++) { await mdisp(p, 'mousePressed', x, y, { button, buttons: bits, clickCount: i }); await mdisp(p, 'mouseReleased', x, y, { button, buttons: 0, clickCount: i }); }
+  }
+  async function mouseDrag(p, x1, y1, x2, y2) {
+    await moveTo(p, x1, y1); await mdisp(p, 'mousePressed', x1, y1, { button: 'left', buttons: 1, clickCount: 1 }); ptr.down = true; ptr.btn = 'left';
+    const n = Math.max(4, Math.min(14, Math.round(Math.hypot(x2 - x1, y2 - y1) / 40)));
+    for (let i = 1; i <= n; i++) { const x = x1 + ((x2 - x1) * i) / n, y = y1 + ((y2 - y1) * i) / n; await mdisp(p, 'mouseMoved', x, y, { button: 'left', buttons: 1 }); await sleep(12); }
+    await mdisp(p, 'mouseReleased', x2, y2, { button: 'left', buttons: 0, clickCount: 1 }); ptr.down = false; ptr.x = x2; ptr.y = y2;
+    evalJs(p, CURSOR_JS(x2, y2, '')).catch(() => {});
+  }
+  async function wheelAt(p, x, y, dy) { // a real wheel turn at the pointer (so lists, maps and panels that scroll by themselves work); the page's own scroll is the fallback
+    const v = await vpSize(p); const px = x == null ? v.w / 2 : x, py = y == null ? v.h / 2 : y;
+    await moveTo(p, px, py);
+    const before = await evalJs(p, 'scrollY + "," + scrollX').catch(() => '');
+    await mdisp(p, 'mouseWheel', px, py, { deltaX: 0, deltaY: dy }); await sleep(260);
+    const after = await evalJs(p, 'scrollY + "," + scrollX').catch(() => '');
+    if (before === after) { await evalJs(p, `window.scrollBy(0, ${dy})`); await sleep(120); }
+  }
+  const coord = (a, k) => { const v = Number(a[k]); if (!isFinite(v) || v < 0 || v > 20000) throw new Error(`${k} must be a number (a position in the page picture, in pixels).`); return v; };
+
   async function elementPoint(p, n) {
     const pt = await evalJs(p, `(() => { const e = document.querySelector('[data-dw="${n}"]'); if (!e) return null; e.scrollIntoView({ block: 'center', inline: 'center' }); const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
     if (!pt) throw new Error(`Element ${n} was not found. The page changed: call read again and use the new numbers.`);
@@ -836,7 +869,7 @@ export function createBrowser({ root, api, log, see }) {
 
   async function runStep(p, a) { // one action of a batch (no page read in between)
     const act = a.action;
-    if (act === 'click') { const pt = await elementPoint(p, a.element); await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y }); await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 }); await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 }); await settle(p, 700); return; }
+    if (act === 'click') { const pt = await elementPoint(p, a.element); await mouseClick(p, pt.x, pt.y); await settle(p, 700); return; }
     if (act === 'type') {
       const ok = await evalJs(p, `(() => { const e = document.querySelector('[data-dw="${Number(a.element)}"]'); if (!e) return false; e.scrollIntoView({ block: 'center' }); e.focus(); if (e.select) { try { e.select(); } catch (x) {} } return true; })()`);
       if (!ok) throw new Error(`Element ${a.element} was not found.`);
@@ -845,7 +878,7 @@ export function createBrowser({ root, api, log, see }) {
       return;
     }
     if (act === 'press') { await press(p, String(a.keys || 'enter')); await settle(p, 700); return; }
-    if (act === 'scroll') { await evalJs(p, `window.scrollBy(0, ${a.direction === 'up' ? -1 : 1} * Math.round(innerHeight * 0.8))`); await sleep(150); return; }
+    if (act === 'scroll') { const v = await vpSize(p); await wheelAt(p, null, null, (a.direction === 'up' ? -1 : 1) * Math.round(v.h * 0.8)); return; }
     if (act === 'wait') { await sleep(Math.min(5000, Math.max(100, Number(a.ms) || 500))); return; }
     throw new Error(`"${act}" cannot be used inside steps (use click, type, press, scroll or wait).`);
   }
@@ -923,12 +956,20 @@ export function createBrowser({ root, api, log, see }) {
     }
     if (act === 'click') {
       const pt = await elementPoint(p, a.element);
-      await p.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
-      await p.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
-      await p.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+      await mouseClick(p, pt.x, pt.y);
       await settle(p, 1000);
       return await read(p);
     }
+    if (act === 'hover') {
+      const pt = a.element != null ? await elementPoint(p, a.element) : { x: coord(a, 'x'), y: coord(a, 'y') };
+      await moveTo(p, pt.x, pt.y); await sleep(350); await settle(p, 500); return await read(p);
+    }
+    if (act === 'click_at') {
+      const x = coord(a, 'x'), y = coord(a, 'y'); const btn = a.button === 'right' ? 'right' : a.button === 'middle' ? 'middle' : 'left';
+      await mouseClick(p, x, y, btn, a.count === 3 ? 3 : a.count === 2 || a.double ? 2 : 1); await settle(p, 1000); return await read(p);
+    }
+    if (act === 'drag') { await mouseDrag(p, coord(a, 'x'), coord(a, 'y'), coord(a, 'x2'), coord(a, 'y2')); await settle(p, 700); return await read(p); }
+    if (act === 'wheel') { await wheelAt(p, a.x == null ? null : coord(a, 'x'), a.y == null ? null : coord(a, 'y'), Math.max(-5000, Math.min(5000, Number(a.dy) || 400))); return await read(p); }
     if (act === 'type') {
       const ok = await evalJs(p, `(() => { const e = document.querySelector('[data-dw="${a.element}"]'); if (!e) return false; e.scrollIntoView({ block: 'center' }); e.focus(); if (e.select) { try { e.select(); } catch (x) {} } else if (e.isContentEditable) { document.execCommand('selectAll'); } return true; })()`);
       if (!ok) throw new Error(`Element ${a.element} was not found. Call read again and use the new numbers.`);
@@ -937,7 +978,7 @@ export function createBrowser({ root, api, log, see }) {
       return await read(p);
     }
     if (act === 'press') { await press(p, a.keys); await settle(p, 900); return await read(p); }
-    if (act === 'scroll') { await evalJs(p, `window.scrollBy(0, ${a.direction === 'up' ? -1 : 1} * Math.round(innerHeight * 0.8))`); await sleep(150); return await read(p); }
+    if (act === 'scroll') { const v = await vpSize(p); await wheelAt(p, null, null, (a.direction === 'up' ? -1 : 1) * Math.round(v.h * 0.8)); return await read(p); }
     if (act === 'back') { await evalJs(p, 'history.back()'); await settle(p, 1200); return await read(p); }
     if (act === 'screenshot') {
       const shot = await p.send('Page.captureScreenshot', { format: 'jpeg', quality: 60 });
@@ -961,8 +1002,6 @@ export function createBrowser({ root, api, log, see }) {
   }
   const isOpen = () => !!((proc || attached) && page && !page.closed);
   async function pageInfo() { if (!isOpen()) return null; try { return await evalJs(page, '({ w: innerWidth, h: innerHeight, url: location.href, title: document.title, editable: !!(document.activeElement && (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) || document.activeElement.isContentEditable)) })'); } catch { return null; } }
-  const ptr = { x: 10, y: 10, down: false, btn: 'left' }; let vpC = null;
-  const vpSize = async (p) => { if (!vpC || Date.now() - vpC.t > 2000) { const v = await evalJs(p, '[innerWidth,innerHeight]'); vpC = { t: Date.now(), w: Math.max(2, v[0] || 1280), h: Math.max(2, v[1] || 900) }; } return vpC; };
   async function input(a) { // what the owner does in the live view
     if (!isOpen()) return;
     const p = page; const op = String(a.op || '');
@@ -1658,7 +1697,7 @@ export function createAgent(opts) {
     { name: 'balanced', w: 1280, q: 55, fps: 12, gap: 160, bq: 62, bw: 1280 },
     { name: 'sharp', w: 1600, q: 72, fps: 30, gap: 0, bq: 80, bw: 1920 },
   ];
-  const levelOf = (st, viewersHere) => Math.min(st.level != null ? st.level : viewersHere ? 3 : 2, st.cap != null ? st.cap : 3); // (cap: this computer's own upload speed, found by watching how often it has to skip a picture)
+  const levelOf = (st, viewersHere) => Math.min(st.level != null ? st.level : viewersHere ? 3 : 2, st.fixed ? 3 : st.cap != null ? st.cap : 3); // (a quality the owner picked by hand is kept as it is: no automatic lowering) // (cap: this computer's own upload speed, found by watching how often it has to skip a picture)
   const viewers = { browser: new Set(), screen: new Set() }; // viewers connected straight to this computer (same computer or home network): no relay, no delay
   let cloudLive = new Set(); // kinds someone is watching through the relay
   const localKeys = new Map(); // one-time keys from the cloud that let the owner's page connect directly
@@ -1826,7 +1865,7 @@ export function createAgent(opts) {
     for (const o of ops) { const last = list[list.length - 1]; if (o && o.op === 'wheel' && last && last.op === 'wheel') last.dy = (Number(last.dy) || 0) + (Number(o.dy) || 0); else if (o) list.push({ ...o }); }
     for (const o of list) {
       try {
-        if (o.op === 'quality') { const st = streams.get(kind); if (st) st.level = Math.max(0, Math.min(LEVELS.length - 1, Math.round(Number(o.level)))); continue; }
+        if (o.op === 'quality') { const st = streams.get(kind); if (st) { st.level = Math.max(0, Math.min(LEVELS.length - 1, Math.round(Number(o.level)))); st.fixed = !!o.fixed; } continue; }
         if (o.op === 'monitor') { if (kind === 'screen' && IS_WIN) { const n = Math.round(Number(o.i)); if (Number.isInteger(n) && n >= 0 && wi.mons && n < wi.mons.length && n !== monIndex()) { wi.mon = n; log(`live view: showing screen ${n + 1} of ${wi.mons.length}`); } } continue; }
         if (kind === 'screen') screenInput(o); else await browser.input(o);
       } catch (e) { log('live input failed: ' + clip(e.message, 120)); }

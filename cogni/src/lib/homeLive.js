@@ -127,13 +127,14 @@ const startLevel = () => {
 
 export function watchLive(opts) {
   let stopped = false; let inner = null; let size = null; const pending = [];
-  let mode = 'auto'; let level = 2; let sentLevel = -1; let lastChange = 0; let good = 0;
+  const fixedQ = opts.quality != null && opts.quality !== 'auto' && Number(opts.quality) >= 0 && Number(opts.quality) <= 3 ? Math.round(Number(opts.quality)) : null; // a quality picked by hand is kept for the whole time
+  let mode = fixedQ != null ? 'manual' : 'auto'; let level = fixedQ != null ? fixedQ : 2; let sentLevel = -1; let lastChange = 0; let good = 0;
   const lags = [];
   const setLevel = (l, why) => {
     l = Math.max(0, Math.min(3, l)); if (l === level && sentLevel === l) return;
     level = l; lastChange = Date.now(); good = 0; lags.length = 0;
     opts.onLevel && opts.onLevel(level, mode === 'auto', why);
-    if (inner && ['relay', 'direct', 'ws'].includes(inner.mode)) { sentLevel = l; inner.input({ op: 'quality', level: l }); }
+    if (inner && ['relay', 'direct', 'ws'].includes(inner.mode)) { sentLevel = l; inner.input({ op: 'quality', level: l, fixed: mode !== 'auto' }); }
   };
   const judge = (r) => { // is the connection keeping up?
     if (mode !== 'auto' || !r || !r.seq || (inner && inner.mode === 'ws')) return;
@@ -158,13 +159,13 @@ export function watchLive(opts) {
   const wrapped = { ...opts, onFrame: (r) => {
     judge(r);
     const ml = r && r.meta && Number.isInteger(r.meta.level) ? r.meta.level : null; // the computer restarted its picture at another step than asked: ask again
-    if (ml != null && ml !== level && Date.now() - lastResend > 3000 && inner && ['relay', 'direct', 'ws'].includes(inner.mode)) { lastResend = Date.now(); inner.input({ op: 'quality', level }); }
+    if (ml != null && ml !== level && Date.now() - lastResend > 3000 && inner && ['relay', 'direct', 'ws'].includes(inner.mode)) { lastResend = Date.now(); inner.input({ op: 'quality', level, fixed: mode !== 'auto' }); }
     opts.onFrame && opts.onFrame(r);
   } };
   const apply = (h) => {
     inner = h; level = mode === 'auto' ? (h.mode === 'direct' ? 3 : startLevel()) : level; sentLevel = level;
     opts.onLevel && opts.onLevel(level, mode === 'auto', 'start');
-    h.input({ op: 'quality', level });
+    h.input({ op: 'quality', level, fixed: mode !== 'auto' });
     if (size) h.input({ op: 'resize', ...size });
     while (pending.length) h.input(pending.shift());
   };
