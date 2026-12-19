@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.45.0';
+export const VERSION = '2.46.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -674,6 +674,70 @@ class Cdp {
   close() { try { this.ws && this.ws.close(); } catch { /* ignore */ } }
 }
 
+
+// ----------------------------------------------------------------------------- the browser extension bridge: the owner's own browser (with their sign-ins) driven through a small extension and Chrome's debugger. Faster than starting a browser, and it is the browser they already use.
+const EXT_SW = "// Dwenlite Cogni Bridge: lets the Dwenlite helper on this computer drive tabs in THIS browser (with your own sign-ins) through Chrome's debugger. It only talks to the helper on this computer (127.0.0.1) and only with the secret in config.js.\nimportScripts('config.js');\nconst PORTS = [47821, 47822, 47823, 47824, 47825];\nconst H = () => ({ 'x-dw-ext': self.DW_TOKEN, 'content-type': 'application/json' });\nconst sleep = (ms) => new Promise((r) => setTimeout(r, ms));\nlet base = null; let running = false;\nasync function findBase() { for (const p of PORTS) { try { const r = await fetch(`http://127.0.0.1:${p}/ext/hello`, { headers: H(), signal: AbortSignal.timeout(900) }); if (r.ok) return `http://127.0.0.1:${p}`; } catch { /* next */ } } return null; }\nasync function post(items) { if (!base) return; try { await fetch(base + '/ext/push', { method: 'POST', headers: H(), body: JSON.stringify(items) }); } catch { /* the helper is gone: the loop finds it again */ } }\nasync function handle(m) {\n  try {\n    let result = {};\n    if (m.op === 'tab_new') { const t = await chrome.tabs.create({ url: 'about:blank', active: !!m.active }); await chrome.debugger.attach({ tabId: t.id }, '1.3'); result = { tabId: t.id }; }\n    else if (m.op === 'cdp') result = (await chrome.debugger.sendCommand({ tabId: m.tabId }, m.method, m.params || {})) || {};\n    else if (m.op === 'tab_close') { try { await chrome.debugger.detach({ tabId: m.tabId }); } catch { /* already */ } try { await chrome.tabs.remove(m.tabId); } catch { /* already */ } }\n    else if (m.op === 'tab_list') { const ts = await chrome.tabs.query({}); result = { tabs: ts.map((t) => ({ tabId: t.id, title: t.title, url: t.url, active: t.active })) }; }\n    else if (m.op === 'tab_adopt') { await chrome.debugger.attach({ tabId: m.tabId }, '1.3'); result = { tabId: m.tabId }; }\n    await post([{ id: m.id, result }]);\n  } catch (e) { await post([{ id: m.id, error: String((e && e.message) || e).slice(0, 300) }]); }\n}\nasync function loop() {\n  if (running) return; running = true;\n  for (;;) {\n    try {\n      if (!base) base = await findBase();\n      if (!base) { await sleep(3000); continue; }\n      const r = await fetch(base + '/ext/poll', { headers: H(), signal: AbortSignal.timeout(32000) });\n      if (!r.ok) { base = null; await sleep(1500); continue; }\n      for (const m of await r.json()) handle(m);\n    } catch { base = null; await sleep(1500); }\n  }\n}\nchrome.debugger.onEvent.addListener((src, method, params) => post([{ event: { tabId: src.tabId, method, params } }]));\nchrome.debugger.onDetach.addListener((src, reason) => post([{ event: { tabId: src.tabId, method: '__detached', params: { reason } } }]));\nchrome.tabs.onRemoved.addListener((tabId) => post([{ event: { tabId, method: '__detached', params: { reason: 'tab closed' } } }]));\nchrome.runtime.onStartup.addListener(loop); chrome.runtime.onInstalled.addListener(loop);\nchrome.alarms.create('dw-keep', { periodInMinutes: 0.5 }); chrome.alarms.onAlarm.addListener(loop);\nloop();\n";
+const EXT_MANIFEST = "{\n  \"manifest_version\": 3,\n  \"name\": \"Dwenlite Cogni Bridge\",\n  \"version\": \"1.0.0\",\n  \"description\": \"Lets your Dwenlite helper on this computer work in tabs of this browser, fast, with your own sign-ins.\",\n  \"permissions\": [\"debugger\", \"tabs\", \"alarms\"],\n  \"host_permissions\": [\"http://127.0.0.1/*\"],\n  \"background\": { \"service_worker\": \"sw.js\" }\n}\n";
+export const extBridge = {
+  token: '', dir: '', lastPoll: 0, q: [], wait: null, pend: new Map(), nid: 0, pages: new Map(),
+  init(root) { // writes the extension folder (with this computer's secret in it) once, and keeps it up to date
+    if (this.dir) return this.dir;
+    const dir = path.join(root, 'extension'); fs.mkdirSync(dir, { recursive: true });
+    const tf = path.join(root, '.ext-token'); let token = '';
+    try { token = fs.readFileSync(tf, 'utf8').trim(); } catch { /* new */ }
+    if (!/^[a-f0-9]{48}$/.test(token)) { token = crypto.randomBytes(24).toString('hex'); fs.writeFileSync(tf, token, { mode: 0o600 }); }
+    this.token = token; this.dir = dir;
+    const put = (n, c) => { const f = path.join(dir, n); let old = ''; try { old = fs.readFileSync(f, 'utf8'); } catch { /* new */ } if (old !== c) fs.writeFileSync(f, c); };
+    put('manifest.json', EXT_MANIFEST); put('sw.js', EXT_SW); put('config.js', `self.DW_TOKEN = ${JSON.stringify(token)};\n`);
+    return dir;
+  },
+  alive() { return Date.now() - this.lastPoll < 40000; },
+  command(msg, timeout = 20000) {
+    return new Promise((resolve, reject) => {
+      if (!this.alive()) return reject(new Error('The browser extension is not connected.'));
+      const id = ++this.nid; const t = setTimeout(() => { this.pend.delete(id); reject(new Error(`The browser extension did not answer (${msg.method || msg.op}).`)); }, timeout);
+      this.pend.set(id, { resolve: (r) => { clearTimeout(t); resolve(r); }, reject: (e) => { clearTimeout(t); reject(e); } });
+      this.q.push({ ...msg, id }); this.flush();
+    });
+  },
+  flush() { if (this.wait && this.q.length) { const w = this.wait; this.wait = null; clearTimeout(w.timer); const items = this.q.splice(0, 50); w.res.writeHead(200, { 'Content-Type': 'application/json' }); w.res.end(JSON.stringify(items)); } },
+  push(items) {
+    for (const it of Array.isArray(items) ? items : []) {
+      if (it && it.id && this.pend.has(it.id)) { const p = this.pend.get(it.id); this.pend.delete(it.id); it.error ? p.reject(new Error(String(it.error))) : p.resolve(it.result || {}); }
+      else if (it && it.event) { const pg = this.pages.get(it.event.tabId); if (pg) pg.emit(it.event.method, it.event.params || {}); }
+    }
+  },
+  http(req, res, u) { // the extension's door on the local server: only the extension of this browser, and only with the secret
+    const origin = String(req.headers.origin || '');
+    if ((origin && !/^chrome-extension:\/\/[a-p]{32}$/.test(origin)) || !this.token || req.headers['x-dw-ext'] !== this.token) { res.writeHead(403); return res.end(); }
+    if (origin) res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Access-Control-Allow-Headers', 'x-dw-ext, content-type'); res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    this.lastPoll = Date.now();
+    if (u.pathname === '/ext/hello') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: true })); }
+    if (u.pathname === '/ext/poll') {
+      if (this.wait) { clearTimeout(this.wait.timer); try { this.wait.res.writeHead(200, { 'Content-Type': 'application/json' }); this.wait.res.end('[]'); } catch { /* gone */ } this.wait = null; }
+      this.wait = { res, timer: setTimeout(() => { if (this.wait && this.wait.res === res) this.wait = null; try { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('[]'); } catch { /* gone */ } this.lastPoll = Date.now(); }, 25000) };
+      res.on('close', () => { if (this.wait && this.wait.res === res) { clearTimeout(this.wait.timer); this.wait = null; } });
+      return this.flush();
+    }
+    if (u.pathname === '/ext/push' && req.method === 'POST') {
+      let b = ''; req.on('data', (c) => { b += c; if (b.length > 40e6) req.destroy(); });
+      req.on('end', () => { try { this.push(JSON.parse(b || '[]')); } catch { /* ignore */ } res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}'); });
+      return;
+    }
+    res.writeHead(404); res.end();
+  },
+};
+class ExtCdp { // the same small interface as Cdp, but over the extension
+  constructor(tabId) { this.tabId = tabId; this.handlers = new Map(); this.closed = false; extBridge.pages.set(tabId, this); }
+  async open() { /* the extension has already attached the debugger */ }
+  send(method, params = {}, timeout = 20000) { if (this.closed) return Promise.reject(new Error('The browser tab closed.')); return extBridge.command({ op: 'cdp', tabId: this.tabId, method, params }, timeout); }
+  emit(method, params) { if (method === '__detached') { this.closed = true; extBridge.pages.delete(this.tabId); return; } for (const f of [...(this.handlers.get(method) || [])]) f(params); }
+  once(method, timeout = 15000) { return new Promise((resolve) => { const set = this.handlers.get(method) || new Set(); this.handlers.set(method, set); const t = setTimeout(() => { set.delete(f); resolve(false); }, timeout); const f = () => { clearTimeout(t); set.delete(f); resolve(true); }; set.add(f); }); }
+  on(method, f) { const set = this.handlers.get(method) || new Set(); this.handlers.set(method, set); set.add(f); return () => set.delete(f); }
+  close() { this.closed = true; extBridge.pages.delete(this.tabId); }
+}
+
 function findBrowser() {
   if (process.env.DWENLITE_BROWSER && fs.existsSync(process.env.DWENLITE_BROWSER)) return process.env.DWENLITE_BROWSER;
   const w = process.env;
@@ -707,8 +771,9 @@ const KEYMAP = { enter: ['Enter', 'Enter', 13], return: ['Enter', 'Enter', 13], 
 const EDIT_CMDS = { a: 'selectAll', c: 'copy', v: 'paste', x: 'cut', z: 'undo', y: 'redo' };
 
 export function createBrowser({ root, api, log, see }) {
+  try { extBridge.init(root); } catch { /* the extension folder is optional */ }
   let proc = null; let browserWs = null; let page = null; let visible = false;
-  let attached = false; let ownTab = ''; // attached: the assistant works in the owner's MAIN browser (a normal visible window kept open, with a debugging port) in a tab of its own, so there is no browser start-up for each task
+  let attached = false; let viaExt = false; let ownTab = ''; // attached: the assistant works in the owner's MAIN browser (a normal visible window kept open, with a debugging port) in a tab of its own, so there is no browser start-up for each task
   const profile = path.join(root, '.browser-profile');
 
   async function httpJson(port, p, method = 'GET') {
@@ -757,11 +822,14 @@ export function createBrowser({ root, api, log, see }) {
     throw new Error('The main browser did not start in time.');
   }
   async function ensurePage(wantVisible) {
-    if (attached && !(await probe(portCache))) { attached = false; page = null; ownTab = ''; } // the main browser was closed: carry on with the background one
+    if (viaExt && !extBridge.alive()) { viaExt = false; attached = false; page = null; ownTab = ''; } // the extension went away: carry on with the others
+    if (!attached && !proc && extBridge.dir && extBridge.alive()) { attached = true; viaExt = true; visible = true; page = null; } // the owner's own browser, through the extension: the fastest way
+    if (attached && !viaExt && !(await probe(portCache))) { attached = false; page = null; ownTab = ''; } // the main browser was closed: carry on with the background one
     if (!attached && !proc) { const mp = await findMain(); if (mp) { attached = true; portCache = mp; visible = true; page = null; } } // a main browser is open: use it
     if (!attached && proc && visible !== wantVisible) await closeAll();
     if (!attached && !proc) { portCache = await launch(wantVisible); page = null; }
     if (page && !page.closed) return page;
+    if (viaExt) { const r = await extBridge.command({ op: 'tab_new', active: !!wantVisible }); ownTab = String(r.tabId); page = new ExtCdp(r.tabId); await page.send('Page.enable'); await page.send('Runtime.enable'); await page.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {}); /* (the tab behaves as if in front, so clicks are instant even while you work in another tab) */ return page; } // (a tab of its own in the owner's browser)
     let t;
     if (attached) { t = await httpJson(portCache, '/json/new?about:blank', 'PUT'); ownTab = t.id || ''; } // (a tab of its own: the owner's other tabs are never touched)
     else { const list = (await httpJson(portCache, '/json/list')).filter((x) => x.type === 'page'); t = list[0] || await httpJson(portCache, '/json/new?about:blank', 'PUT'); }
@@ -782,7 +850,8 @@ export function createBrowser({ root, api, log, see }) {
 
   async function closeAll() {
     try { page && page.close(); } catch { /* ignore */ }
-    if (attached && ownTab) { await fetch(`http://127.0.0.1:${portCache}/json/close/${ownTab}`, { signal: AbortSignal.timeout(1500) }).catch(() => {}); ownTab = ''; } // (only its own tab is closed; the main browser stays open)
+    if (viaExt && ownTab) { await extBridge.command({ op: 'tab_close', tabId: Number(ownTab) }, 4000).catch(() => {}); ownTab = ''; }
+    else if (attached && ownTab) { await fetch(`http://127.0.0.1:${portCache}/json/close/${ownTab}`, { signal: AbortSignal.timeout(1500) }).catch(() => {}); ownTab = ''; } // (only its own tab is closed; the main browser stays open)
     page = null;
     if (proc) { try { proc.kill(); } catch { /* ignore */ } proc = null; await sleep(300); }
   }
@@ -904,7 +973,14 @@ export function createBrowser({ root, api, log, see }) {
       const shot = await p.send('Page.captureScreenshot', { format: 'jpeg', quality: 55 });
       return { text: JSON.stringify({ open: true, w: meta.w, h: meta.h, url: String(meta.url).slice(0, 300), title: String(meta.title).slice(0, 120) }), image: shot.data.length < 650000 ? shot.data : '' };
     }
+    if (act === 'extension') {
+      const dir = extBridge.init(root);
+      if (extBridge.alive()) return 'The browser extension is installed and connected: I now work in tabs of your own browser, with your sign-ins, and it is the fastest way. Nothing more to do.';
+      try { if (IS_WIN) spawn('explorer.exe', [dir], { detached: true, stdio: 'ignore' }).unref(); else if (IS_MAC) spawn('open', [dir], { detached: true, stdio: 'ignore' }).unref(); else spawn('xdg-open', [dir], { detached: true, stdio: 'ignore' }).unref(); } catch { /* the folder is named below */ }
+      return `Install the browser extension once (about 30 seconds):\n1. In Chrome, Edge or Brave open the address chrome://extensions (edge://extensions in Edge).\n2. Turn on Developer mode (top right).\n3. Click Load unpacked and choose this folder: ${dir}\n(I have opened that folder on the computer for you.) After that it connects by itself and stays installed. Chrome shows a bar saying the extension is debugging the browser: that is expected, leave it.`;
+    }
     if (act === 'main') {
+      if (extBridge.alive()) { if (proc) await closeAll(); await ensurePage(true); return 'Using your own browser through the extension: I work in a tab of my own with your sign-ins and leave your other tabs alone.'; }
       const was = attached || !!(await findMain());
       if (proc) await closeAll(); // (the background browser is not needed any more)
       portCache = await startMain(!!a.hidden); attached = true; visible = true; page = null;
@@ -928,6 +1004,7 @@ export function createBrowser({ root, api, log, see }) {
       return `PAGE: ${r.title || '(no title)'}\nURL: ${r.url}\n\nFOUND for "${a.query}": ${hits.length} element(s), ${snips.length} text match(es)\nELEMENTS (use the number with click or type; they are the numbers of the current page):\n${hits.join('\n') || '(none)'}\n\nTEXT:\n${snips.join('\n') || '(none)'}${!hits.length && !snips.length ? '\n\nNothing on this page matches. Try another word, scroll, or use read.' : ''}`;
     }
     if (act === 'tabs') {
+      if (viaExt) { const r = await extBridge.command({ op: 'tab_list' }); return (r.tabs || []).map((t, i) => `${i + 1}. ${t.title || '(no title)'} - ${t.url}${t.tabId === Number(ownTab) ? '  (my tab)' : ''}`).join('\n') || '(no tabs)'; }
       const list = (await httpJson(portCache, '/json/list')).filter((t) => t.type === 'page');
       return list.map((t, i) => `${i + 1}. ${t.title || '(no title)'} - ${t.url}`).join('\n') || '(no tabs)';
     }
@@ -1900,6 +1977,7 @@ export function createAgent(opts) {
     const keyOk = (k) => { const e = localKeys.get(String(k || '')); return !!e && e > Date.now(); };
     const server = http.createServer((req, res) => {
       const origin = req.headers.origin;
+      if (String(req.url).startsWith('/ext/')) return extBridge.http(req, res, new URL(req.url, 'http://127.0.0.1')); // the browser extension's own door (secret and origin checked inside)
       if (!originOk(origin)) { res.writeHead(403); return res.end(); }
       if (origin) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Vary', 'Origin'); }
       res.setHeader('Access-Control-Allow-Private-Network', 'true'); res.setHeader('Access-Control-Allow-Headers', 'Content-Type'); res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS'); res.setHeader('Access-Control-Max-Age', '600');
