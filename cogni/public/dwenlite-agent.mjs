@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import dns from 'node:dns/promises';
 import https from 'node:https';
 
-export const VERSION = '2.47.0';
+export const VERSION = '2.48.0';
 export const DEFAULT_URL = 'https://us-central1-leumas-decipher-softwares.cloudfunctions.net/homeApi';
 export const SITE = 'https://www.dwenlite.space';
 const MAX_OUT = 100000;      // characters of command output sent back
@@ -2350,6 +2350,32 @@ export function createAgent(opts) {
   const browser = createBrowser({ root, api: (action, body) => api(action, body), log: (m) => log(m), see: (x) => see(x) });
 
   // ---- actions ----
+  // ---- MCP servers that run on THIS computer (the same mcp.json format Claude Desktop uses). The owner lists them in <root>/mcp.json, or this finds the ones already set up in Claude Desktop. ----
+  const mcpProcs = new Map();
+  const mcpConfigFiles = () => [path.join(root, 'mcp.json'), IS_WIN ? path.join(process.env.APPDATA || '', 'Claude', 'claude_desktop_config.json') : IS_MAC ? path.join(os.homedir(), 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json') : path.join(os.homedir(), '.config', 'Claude', 'claude_desktop_config.json')];
+  function mcpServers() {
+    const out = {};
+    for (const f of mcpConfigFiles().reverse()) { try { const j = JSON.parse(fs.readFileSync(f, 'utf8')); for (const [k, v] of Object.entries(j.mcpServers || j.servers || {})) if (v && typeof v.command === 'string') out[String(k).toLowerCase().replace(/[^a-z0-9_-]+/g, '-')] = v; } catch { /* no such file */ } }
+    return out;
+  }
+  async function mcpClient(name) {
+    const cur = mcpProcs.get(name); if (cur && !cur.dead) { clearTimeout(cur.idle); cur.idle = setTimeout(() => cur.stop(), 5 * 60000); cur.idle.unref(); return cur; }
+    const cfg = mcpServers()[name]; if (!cfg) throw new Error(`There is no local MCP server called "${name}". Servers on this computer: ${Object.keys(mcpServers()).join(', ') || 'none (add them to ' + path.join(root, 'mcp.json') + ')'}.`);
+    const args = Array.isArray(cfg.args) ? cfg.args.map(String) : [];
+    const child = spawn(String(cfg.command), args, { stdio: ['pipe', 'pipe', 'pipe'], shell: IS_WIN, windowsHide: true, env: { ...process.env, ...(cfg.env && typeof cfg.env === 'object' ? cfg.env : {}) }, cwd: typeof cfg.cwd === 'string' && cfg.cwd ? cfg.cwd : root });
+    child.unref(); try { child.stdout.unref(); child.stderr.unref(); child.stdin.unref && child.stdin.unref(); } catch { /* ignore */ } // (a helper that is closing is never held open by an MCP server)
+    const c = { dead: false, pend: new Map(), n: 0, buf: '', err: '' };
+    c.stop = () => { c.dead = true; clearTimeout(c.idle); try { child.kill(); } catch { /* gone */ } mcpProcs.delete(name); for (const [, p] of c.pend) p.reject(new Error('The MCP server stopped.')); c.pend.clear(); };
+    child.on('error', (e) => { c.err = e.message; c.stop(); }); child.on('exit', () => c.stop());
+    child.stderr.on('data', (d) => { c.err = (c.err + d).slice(-400); });
+    child.stdout.on('data', (d) => { c.buf += d; let i; while ((i = c.buf.indexOf('\n')) >= 0) { const line = c.buf.slice(0, i).trim(); c.buf = c.buf.slice(i + 1); if (!line) continue; let m; try { m = JSON.parse(line); } catch { continue; } if (m.id != null && c.pend.has(m.id)) { const p = c.pend.get(m.id); c.pend.delete(m.id); m.error ? p.reject(new Error(String(m.error.message || 'MCP error').slice(0, 300))) : p.resolve(m.result || {}); } } });
+    c.send = (o) => { try { child.stdin.write(JSON.stringify(o) + '\n'); } catch { /* gone */ } };
+    c.call = (method, params, ms = 60000) => new Promise((resolve, reject) => { const id = ++c.n; const t = setTimeout(() => { c.pend.delete(id); reject(new Error(`The MCP server did not answer (${method}).${c.err ? ' ' + clip(c.err, 160) : ''}`)); }, ms); c.pend.set(id, { resolve: (r) => { clearTimeout(t); resolve(r); }, reject: (e) => { clearTimeout(t); reject(e); } }); c.send({ jsonrpc: '2.0', id, method, params }); });
+    mcpProcs.set(name, c); c.idle = setTimeout(() => c.stop(), 5 * 60000); c.idle.unref();
+    try { await c.call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'dwenlite-helper', version: '1.0.0' } }, 45000); c.send({ jsonrpc: '2.0', method: 'notifications/initialized' }); }
+    catch (e) { c.stop(); throw e; }
+    return c;
+  }
   const actions = {
     async browser(a) {
       needGui();
@@ -2603,6 +2629,26 @@ export function createAgent(opts) {
         else await run('playerctl', [act === 'play_pause' ? 'play-pause' : act], { timeout: 8000 });
       }
       return { lock: 'Locked the computer.', sleep: 'Putting the computer to sleep.', mute: 'Toggled mute.', volume_up: 'Turned the volume up.', volume_down: 'Turned the volume down.', play_pause: 'Pressed play/pause.', next: 'Skipped to the next track.', previous: 'Went back a track.' }[act];
+    },
+    async mcp_local(a) {
+      needShell();
+      const action = String(a.action || 'servers');
+      const list = mcpServers();
+      if (action === 'servers') { const names = Object.keys(list); return names.length ? names.map((n) => `- ${n}`).join('\n') + '\nUse action tools with server=<name> to see what one can do.' : `No MCP servers are set up on this computer. They go in ${path.join(root, 'mcp.json')} like Claude Desktop's: {"mcpServers": {"name": {"command": "npx", "args": ["-y", "package"]}}}, or in Claude Desktop's own config.`; }
+      const name = String(a.server || '').toLowerCase(); const c = await mcpClient(name);
+      if (action === 'tools') {
+        let tools = [], cursor; for (let i = 0; i < 5; i++) { const r = await c.call('tools/list', cursor ? { cursor } : {}); tools = tools.concat(r.tools || []); cursor = r.nextCursor; if (!cursor) break; }
+        const q = String(a.query || '').toLowerCase().trim(); const shown = (q ? tools.filter((t) => `${t.name} ${t.description || ''}`.toLowerCase().includes(q)) : tools).slice(0, 60);
+        return `${name} has ${tools.length} tools${q ? ` (${shown.length} match "${q}")` : ''}:\n` + shown.map((t) => { const pr = (t.inputSchema && t.inputSchema.properties) || {}; const req = (t.inputSchema && t.inputSchema.required) || []; return `- ${t.name}: ${clip(t.description || '', 400)}\n  inputs: ${clip(JSON.stringify(Object.fromEntries(Object.entries(pr).map(([k, v]) => [k, (v && v.type) || 'any']))), 300)}${req.length ? ` required: ${req.join(', ')}` : ''}`; }).join('\n');
+      }
+      if (action === 'call') {
+        if (!a.tool) throw new Error('Say which tool to call (tool=...). Use action tools first.');
+        const r = await c.call('tools/call', { name: String(a.tool).slice(0, 120), arguments: a.args && typeof a.args === 'object' ? a.args : {} }, 120000);
+        const parts = []; for (const x of r.content || []) { if (x.type === 'text') parts.push(x.text); else if (x.type === 'image') parts.push(`[an image (${x.mimeType || 'image'}) was returned]`); else if (x.type === 'resource' && x.resource) parts.push(x.resource.text ? `${x.resource.uri || 'resource'}:\n${x.resource.text}` : `[resource ${x.resource.uri || ''}]`); }
+        if (!parts.length && r.structuredContent) parts.push(JSON.stringify(r.structuredContent));
+        const t = clip(parts.join('\n'), 12000); return r.isError ? `The tool reported an error: ${t}` : t || '(empty answer)';
+      }
+      throw new Error('Unknown action. Use servers, tools or call.');
     },
     async pc_health(a) { needShell(); return await pcHealth(run, a.kind === 'quick' ? 'quick' : 'full'); },
     async github(a) {

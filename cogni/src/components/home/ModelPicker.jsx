@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronUp, X, Zap, Brain, Gauge } from 'lucide-react';
+import { ChevronUp, X, Zap, Brain, Gauge, Sparkles, Crown } from 'lucide-react';
 import { Sheet } from './motion';
 import { homeCall } from '../../lib/homeClient';
 
@@ -7,7 +7,7 @@ const FALLBACK = {
   models: [{ id: 'quick', name: 'Cogni Quick', under: "Dwenlite's fast model", blurb: 'Fast answers for simple jobs', mult: 0.6 }, { id: 'standard', name: 'Cogni Standard', under: "Dwenlite's everyday model", blurb: 'A good balance for most things', mult: 1 }, { id: 'deep', name: 'Cogni Deep', under: "Dwenlite's reasoning model", blurb: 'Thinks before it acts. Best for hard, many-step jobs', mult: 3 }],
   efforts: [{ id: 'low', name: 'Low', blurb: 'Quickest. Fewest steps and checks', mult: 0.7 }, { id: 'medium', name: 'Medium', blurb: 'Normal care', mult: 1 }, { id: 'high', name: 'High', blurb: 'Checks its work and tries alternatives', mult: 1.8 }],
 };
-const ICON = { quick: Zap, standard: Gauge, deep: Brain };
+const ICON = { quick: Zap, standard: Gauge, auto: Sparkles, pro: Crown, deep: Brain };
 export const costOf = (cat, model, effort) => { const m = cat.models.find((x) => x.id === model) || cat.models[1]; const e = cat.efforts.find((x) => x.id === effort) || cat.efforts[1]; return m.mult * e.mult; };
 const fmtCost = (x) => (x < 0.95 ? `${x.toFixed(1)}×` : x < 1.05 ? '1×' : `${x.toFixed(1).replace(/\.0$/, '')}×`);
 

@@ -6,8 +6,9 @@
 // by an admin-authenticated request, which the web app sends only after the owner approves each action.
 const crypto = require("crypto");
 const routines = require("./routines");
+const mcp = require("./mcp");
 
-const JOB_TYPES = new Set(["shell", "read_file", "write_file", "list_dir", "system_info", "screenshot", "click", "type_text", "press_key", "scroll", "open_url", "list_windows", "show_home", "browser", "undo", "web_search", "android", "network_scan", "lan_http", "git", "run_tests", "preview_write", "send_file", "fetch_file", "document", "app_ui", "find_files", "pc_health", "github", "clipboard", "pc_control", "reveal_file", "browser_view", "open_app", "fix_antivirus", "sequence"]);
+const JOB_TYPES = new Set(["mcp_local", "shell", "read_file", "write_file", "list_dir", "system_info", "screenshot", "click", "type_text", "press_key", "scroll", "open_url", "list_windows", "show_home", "browser", "undo", "web_search", "android", "network_scan", "lan_http", "git", "run_tests", "preview_write", "send_file", "fetch_file", "document", "app_ui", "find_files", "pc_health", "github", "clipboard", "pc_control", "reveal_file", "browser_view", "open_app", "fix_antivirus", "sequence"]);
 const ONLINE_MS = 25000;
 const MAX_OUTPUT = 150000; // characters stored per job result (a Firestore document must stay under 1 MB)
 
@@ -68,6 +69,12 @@ const HOME_SYSTEM =
   "- Go straight to the target: use direct web addresses (a site's own search or deep link, for example a URL with ?q=) instead of clicking through menus, and commands or shortcuts instead of clicks.\n" +
   "- If a step fails or gives the same result twice, CHANGE the method (another tool, another route, a command, a fresh look at the screen). Do not retry the same thing, and do not repeat your last message.\n" +
   "- Do not narrate between steps. Keep going until the goal is reached or something only the owner can do blocks you (then say exactly what, once, and stop). Never stop halfway silently: if you must stop, say what is done and what is left.\n\n" +
+  "BUILDING GAMES AND APPS\n" +
+  "- Read the project first (list_dir, read_file on the main files) before changing anything; match its language, engine and style. Make small, working steps and run the project or its tests (run_tests, run_shell) after each one instead of writing a lot and hoping.\n" +
+  "- For a game: get something playable first (a moving player, input, a loop), then add one feature at a time and run it. For an app: build the data and logic first, then the screens. When something fails, read the real error message and fix that exact cause; do not rewrite files that were not the problem.\n" +
+  "- Use git (status, diff, commit) so every working step is saved and can be undone. Use preview_write to show a web page or small game the owner can try.\n" +
+  "CONNECTIONS (MCP)\n" +
+  "- The owner can connect MCP servers (extra tools from other services). Use the mcp tool for connected cloud servers and mcp_local for servers on their computer: first action servers, then tools (with server) to see the exact tool names and inputs, then call. Use them when they fit the job, such as a game engine, a design file, a database or a code host.\n" +
   "SHORTCUTS THAT SAVE STEPS\n" +
   "- Windows Settings open directly with open_url or Start-Process on ms-settings: addresses (ms-settings:network-wifi, ms-settings:bluetooth, ms-settings:display, ms-settings:sound, ms-settings:apps-volume, ms-settings:windowsupdate, ms-settings:privacy, ms-settings:storagesense, ms-settings:batterysaver, ms-settings:about). Folders: explorer shell:Downloads, shell:Desktop, shell:startup, shell:AppsFolder. Useful keys: Win+R (run), Win+E (files), Win+D (desktop), Win+V (clipboard history), Win+Shift+S (snip), Ctrl+Shift+Esc (task manager), Alt+Tab, Ctrl+L (address bar), F6, Ctrl+T/W (tabs).\n" +
   "- Android: open settings pages directly with the android shell action: am start -a android.settings.WIFI_SETTINGS (also BLUETOOTH_SETTINGS, DISPLAY_SETTINGS, SOUND_SETTINGS, APPLICATION_SETTINGS, BATTERY_SAVER_SETTINGS, LOCATION_SOURCE_SETTINGS, DATE_SETTINGS); open a web page with open_app url; take a quick read instead of a screenshot.\n" +
@@ -136,6 +143,8 @@ const TOOLS = [
   { name: "git", description: "Run a git command in a project folder on a device. Actions: status, diff (staged, stat, paths), log (count), show (ref), branch, add (paths or all), commit (message, all). Pushing and discarding changes are not available. Always look at status and diff before committing.", properties: { device: dev, repo: { type: "string", description: "Project folder (inside the work folder or an allowed folder). Default: the work folder." }, action: { type: "string", enum: ["status", "diff", "log", "show", "branch", "add", "commit"] }, paths: { type: "array", items: { type: "string" } }, all: { type: "boolean" }, staged: { type: "boolean" }, stat: { type: "boolean" }, count: { type: "number" }, ref: { type: "string" }, message: { type: "string" } }, required: ["action"] },
   { name: "run_tests", description: "Run a project's tests on a device and return the results. It works out the command itself (npm test, pytest, go test, cargo test...) unless you give one.", properties: { device: dev, path: { type: "string", description: "Project folder." }, command: { type: "string" }, timeout_s: { type: "number" } }, required: [] },
   { name: "send_file", description: "Send a file from a device to the owner's browser as a download (up to 1 GB). Use it when the owner asks you to give them a file from their computer.", properties: { device: dev, path: { type: "string" } }, required: ["path"] },
+  { name: "mcp", description: "Use the owner's connected MCP servers (extra tools from outside services, like Claude's connectors: for example GitHub, databases, design tools, game engines, docs). No device needed. Actions: servers (what is connected), tools (server, optional query: lists that server's tools with their inputs), call (server, tool, args: an object with the tool's inputs). Always list a server's tools before the first call so you use the exact names and inputs. If none are connected, say the owner can add them in Cogni (menu, Connections).", properties: { action: { type: "string", enum: ["servers", "tools", "call"] }, server: { type: "string" }, tool: { type: "string" }, args: { type: "object", description: "The tool's inputs, as the tools listing shows." }, query: { type: "string" } }, required: ["action"] },
+  { name: "mcp_local", description: "Use MCP servers that run ON the owner's computer (set up in its mcp.json, the same file format Claude Desktop uses; Claude Desktop's own servers are found too): file systems, local databases, game engines such as Unity or Godot, Blender, and so on. Actions: servers, tools (server, optional query), call (server, tool, args). Always list a server's tools before the first call.", properties: { device: dev, action: { type: "string", enum: ["servers", "tools", "call"] }, server: { type: "string" }, tool: { type: "string" }, args: { type: "object" }, query: { type: "string" } }, required: ["action"] },
   { name: "web_search", description: "Search the web (no device needed). Returns titles, links and snippets. Follow up with read_page on the best results.", properties: { query: { type: "string" } }, required: ["query"] },
   { name: "read_page", description: "Fetch a web page and return its text and main links (no device needed). Good for articles, documentation and search results. For pages that need clicking or logging in use the browser tool.", properties: { url: { type: "string" } }, required: ["url"] },
   { name: "update_plan", description: "Show the owner a checklist for a bigger job. Call it FIRST for any task with 3 or more steps, then call it again whenever a step changes. Each call replaces the whole list. status is pending, doing or done.", properties: { steps: { type: "array", items: { type: "object", properties: { text: { type: "string" }, status: { type: "string", enum: ["pending", "doing", "done"] } }, required: ["text", "status"] } } }, required: ["steps"] },
@@ -162,13 +171,14 @@ const normEmail = (e) => {
 };
 
 function create({ admin, db, logger, axios, cors, onRequest, onSchedule, onTaskDispatched, enqueueTask, webpush, defineString, DEEPSEEK_API_KEY, PAYSTACK_SECRET_KEY, ADMIN_EMAILS, admins, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET }) {
+  mcp.setAxios(axios);
   const adminsApi = admins || require("./admins").create({ db, ADMIN_EMAILS });
   const JOB_POLL_MS = 400;
   const fastAt = new Map(); // deviceId -> when the computer was last told to listen closely
   const NEVER = 9e15; // nextRun for routines that are not scheduled
 
   // Anyone signed in may use Home (no admin list). To protect the AI budget each person gets a daily allowance.
-  const SERVER_TOOLS = new Set(["journal", "routine", "reminder", "todo", "project_note", "suggest_memory", "notify_phone", "run_when_online"]);
+  const SERVER_TOOLS = new Set(["mcp", "journal", "routine", "reminder", "todo", "project_note", "suggest_memory", "notify_phone", "run_when_online"]);
 const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, push: 40, routine: 30, bgtask: 25, chatsave: 400 };
   // Admins (ADMIN_EMAILS) have no limits anywhere in Home.
   const isAdminDecoded = (decoded) => adminsApi.isAdmin(decoded);
@@ -261,6 +271,8 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     // every model runs on the same affordable engine; they differ in how much it is asked to think, how long it may write, and what it costs
     quick: { name: "Cogni Quick", engine: "deepseek-chat", under: "Dwenlite's fast model", blurb: "Fast answers for simple jobs", mult: 0.5, maxTokens: 1500, hint: "MODE: QUICK. Answer directly and briefly. Take the shortest path; do not explore alternatives." },
     standard: { name: "Cogni Standard", engine: "deepseek-chat", under: "Dwenlite's everyday model", blurb: "A good balance for most things", mult: 1, maxTokens: 3000, hint: "" },
+    auto: { name: "Cogni Auto", engine: "auto", under: "Picks the right brain for each job", blurb: "Everyday model for simple things, Claude Sonnet for code, games and apps. Best value", mult: 1, shown: 1.8, maxTokens: 5000, hint: "" },
+    pro: { name: "Cogni Pro", engine: "claude", under: "Claude Sonnet", blurb: "Claude Sonnet all the way. Strongest for game and app development", mult: 1, shown: 9, maxTokens: 8000, hint: "" },
     deep: { name: "Cogni Deep", engine: "deepseek-chat", under: "Dwenlite's thinking model", blurb: "Plans and double-checks. Best for hard, many-step jobs", mult: 1.6, maxTokens: 9000, hint: "MODE: DEEP. For anything non-trivial, first think through the problem and a plan, then act, and check each result against the goal before moving on. Prefer the approach that is most likely to be right the first time." },
   };
   const EFFORTS = {
@@ -268,6 +280,39 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     medium: { name: "Medium", blurb: "Normal care", mult: 1, hint: "" },
     high: { name: "High", blurb: "Checks its work and tries alternatives", mult: 1.5, hint: "EFFORT: HIGH. Work carefully. Plan first, double-check every important result, verify that actions really worked, and try another approach if something looks off before you answer." },
   };
+  // ---- Claude Sonnet through OpenRouter: used when the job is worth it (code, games, apps, hard problems), never wasted on small talk ----
+  const DEV_RE = /\b(game|games|unity|unreal|godot|gdscript|phaser|pygame|three\.?js|shader|sprite|gameplay|level design|app|apps|android|ios|flutter|react|next\.?js|vue|svelte|swift|kotlin|rust|golang|c\+\+|c#|java|python|typescript|javascript|node|express|django|flask|fastapi|api|backend|frontend|database|sql|schema|refactor|debug|bug|bugs|compile|compiler|stack trace|unit test|tests?|algorithm|function|class|component|css|html|code|coding|script|repo|pull request|commit|deploy|architecture|framework|library|sdk|npm|webpack|vite|docker)\b/i;
+  const SMART_FALLBACK_IDS = ["anthropic/claude-sonnet-5.5", "anthropic/claude-sonnet-4.5"]; // tried in this order when the saved one is missing or refused
+  let smartGood = ""; let smartCfg = { at: 0, id: "" }; let claudeDownUntil = 0;
+  const PRO_RATES = { input: 3 / 1e6, cached: 0.3 / 1e6, output: 15 / 1e6 }; // Claude Sonnet, dollars per token (only used when OpenRouter does not report the real cost)
+  async function smartModelIds() {
+    if (Date.now() - smartCfg.at > 60000) { let id = ""; try { const d = await db.collection("homeUsage").doc("models").get(); if (d.exists) id = String(d.data().smart || "").trim(); } catch (e) { /* defaults */ } smartCfg = { at: Date.now(), id }; }
+    return [...new Set([smartCfg.id, smartGood, ...SMART_FALLBACK_IDS].filter(Boolean))];
+  }
+  const withCache = (ms) => { // mark the stable start (rules and tools) and the newest owner message so Claude reads the repeated part at a tenth of the price
+    const out = ms.slice(); const mark = (i) => { const m = out[i]; if (m && typeof m.content === "string" && m.content) out[i] = { ...m, content: [{ type: "text", text: m.content, cache_control: { type: "ephemeral" } }] }; };
+    if (out[0] && out[0].role === "system") mark(0);
+    for (let i = out.length - 1; i > 0; i--) if (out[i].role === "user") { mark(i); break; }
+    return out;
+  };
+  async function askClaude({ messages, tools, maxTokens }) {
+    const key = real(OPENROUTER_API_KEY.value()); if (!key) throw new Error("no OpenRouter key");
+    let last;
+    for (const model of await smartModelIds()) {
+      for (const cache of [true, false]) {
+        try {
+          const r = await axios.post("https://openrouter.ai/api/v1/chat/completions", { model, messages: cache ? withCache(messages) : messages, tools, tool_choice: "auto", max_tokens: maxTokens, temperature: 0.3, usage: { include: true } }, { headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "HTTP-Referer": "https://cogni.dwenlite.space", "X-Title": "Dwenlite Cogni" }, timeout: 150000 });
+          smartGood = model; r.claude = true; return r;
+        } catch (e) {
+          last = e; const st = e.response && e.response.status;
+          if (st === 400 && cache) continue; // some routes refuse the cache marks: once more without them
+          if (st === 400 || st === 404) break; // this model name is not available: the next one
+          throw e;
+        }
+      }
+    }
+    throw last || new Error("no Claude model answered");
+  }
   const pickModel = (id) => MODELS[id] ? id : "standard"; const pickEffort = (id) => EFFORTS[id] ? id : "medium";
 
   // ---- buying G coins: the server opens the payment, asks Paystack whether it was really paid, and only then adds the coins ----
@@ -474,7 +519,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
   }
 
   // ---- unattended runs (saved routines, on a schedule or on demand) ----
-  const DEVICE_TOOLS = new Set(["document", "app_ui", "run_shell", "read_file", "write_file", "list_dir", "system_info", "screenshot", "click", "type_text", "press_key", "scroll", "open_url", "list_windows", "browser", "android", "network_scan", "lan_http", "git", "run_tests", "find_files", "pc_health", "github", "clipboard", "pc_control", "open_app", "fix_antivirus", "sequence"]);
+  const DEVICE_TOOLS = new Set(["mcp_local", "document", "app_ui", "run_shell", "read_file", "write_file", "list_dir", "system_info", "screenshot", "click", "type_text", "press_key", "scroll", "open_url", "list_windows", "browser", "android", "network_scan", "lan_http", "git", "run_tests", "find_files", "pc_health", "github", "clipboard", "pc_control", "open_app", "fix_antivirus", "sequence"]);
   const MIXED = new Set(["browser", "git", "android", "lan_http", "document", "app_ui", "github", "google_mail", "google_calendar", "google_drive"]);
   async function runTask({ uid, prompt, deviceId, allowActions, watch = false, previous = "", maxSteps = 10, deadline = Date.now() + 360000, framing = "", temperature = 0.2, free = null }) {
     const linked = await googleLinked(uid);
@@ -537,6 +582,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     if (free && SERVER_TOOLS.has(name) && name !== "journal") return "Not available in free time.";
     if (free && !free.force) { const la = Number((await getSettings(uid)).lastActive) || 0; if (Date.now() - la < 12000) return "The owner is back and using Dwenlite. Stop here, do not use the computer any more, and write your short note."; } // free time always gives way to the owner
     if (free && !routines.allowedFree(name, args, free) && name !== "journal") return "Not allowed in free time. The owner has not switched that on.";
+    if (name === "mcp" && !free && !routines.allowedUnattended(name, args, allowActions)) return "Not allowed in an unattended routine. The owner has not allowed changes for this routine.";
     if (SERVER_TOOLS.has(name)) return await serverTool(uid, name, args, { tz, projectId });
     if (name.startsWith("google_")) {
       if (!free && !routines.allowedUnattended(name, args, allowActions) && !googleToken) return "Not allowed in an unattended routine. The owner has not allowed changes for this routine.";
@@ -788,6 +834,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
   }
   async function serverTool(uid, name, a, ctx = {}) {
     const tz = validZone(ctx.tz);
+    if (name === "mcp") { try { return await mcp.run(db, uid, a || {}); } catch (e) { return `MCP: ${clip(e.message, 300)}`; } }
     if (name === "journal") {
       if (a.action === "list") {
         const q = await db.collection("homeJournal").where("ownerUid", "==", uid).get();
@@ -996,11 +1043,14 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
     const snap = await ref.get();
     if (!snap.exists || snap.data().kind !== "chat" || !["queued", "running"].includes(snap.data().status)) return;
     const run = snap.data(); const uid = run.ownerUid; const started = Date.now();
-    let mcfg = MODELS[run.model] || MODELS.standard; const ecfg = EFFORTS[run.effort] || EFFORTS.medium; let ptsTotal = Number(run.points) || 0; let engine = mcfg.engine;
+    let mcfg = MODELS[run.model] || MODELS.standard; const ecfg = EFFORTS[run.effort] || EFFORTS.medium; let ptsTotal = Number(run.points) || 0; let engine = ["auto", "claude"].includes(mcfg.engine) ? "deepseek-chat" : mcfg.engine;
     await ref.update({ status: "running", startedAt: run.startedAt || started });
     const avAsked = new Set(); let planOpen = false; let sincePlan = 0; const tokens = { calls: 0, input: 0, cached: 0, output: 0, orCalls: 0, orCost: 0 };
     let trail = []; try { trail = JSON.parse(run.trail || "[]"); } catch (e) { trail = []; }
     let messages = JSON.parse(run.msgs); let n = run.eventCount || 0; let step = run.step || 0;
+    const lastOwnerText = (() => { for (let i = messages.length - 1; i >= 0; i--) { const m = messages[i]; if (m && m.role === "user" && typeof m.content === "string") return m.content; } return ""; })();
+    const devTask = DEV_RE.test(lastOwnerText.slice(0, 4000)); let claudeUsd = 0; let claudeNoted = false; let escalated = false;
+    const CLAUDE_CAP = Number(process.env.CLAUDE_RUN_CAP_USD === undefined ? 1.5 : process.env.CLAUDE_RUN_CAP_USD);
     if (run.pendingToolId) { // coming back from a wait
       messages.push({ role: "tool", tool_call_id: run.pendingToolId, content: String(run.watchResult || "The wait ended.") });
       await ref.update({ pendingToolId: "", watchId: "", watchResult: "" });
@@ -1037,7 +1087,14 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
         shrinkPages(messages); trimOld(messages); messages = repairMsgs(messages);
         const askDeepseek = (eng) => axios.post("https://api.deepseek.com/chat/completions", { model: eng, messages, tools, tool_choice: "auto", max_tokens: Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 4000 : 0), ...(eng === "deepseek-reasoner" ? {} : { temperature: 0.3, frequency_penalty: 0.3 }) }, { headers: { Authorization: `Bearer ${DEEPSEEK_API_KEY.value()}`, "Content-Type": "application/json" }, timeout: eng === "deepseek-reasoner" ? 280000 : 150000 });
         const orModel = real(CHAT_MODEL.value()); const orOn = !!(orModel && real(OPENROUTER_API_KEY.value()) && Date.now() > orDownUntil && !(await overBudget()));
+        const claudeOn = !!(real(OPENROUTER_API_KEY.value()) && Date.now() > claudeDownUntil && !(await overBudget()) && !(CLAUDE_CAP > 0 && claudeUsd >= CLAUDE_CAP));
+        const wantClaude = mcfg.engine === "claude" || (mcfg.engine === "auto" && (devTask || escalated || ecfg === EFFORTS.high));
+        if (wantClaude && !claudeOn && !claudeNoted && CLAUDE_CAP > 0 && claudeUsd >= CLAUDE_CAP) { claudeNoted = true; await emit({ type: "text", text: "(I switched to the everyday model for the rest of this job to keep the cost down.)" }); }
         const ask = async (eng) => {
+          if (eng === "claude") {
+            try { return await askClaude({ messages, tools, maxTokens: Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 6000 : 0) }); }
+            catch (e) { const st = e.response && e.response.status; claudeDownUntil = Date.now() + (st === 400 || st === 404 ? 0 : 5 * 60000); logger.warn("Claude failed, using the everyday model", st, JSON.stringify((e.response && e.response.data) || e.message).slice(0, 300)); return ask("deepseek-chat"); }
+          }
           if (orOn && eng === "deepseek-chat") {
             try {
               const mx = Math.max(mcfg.maxTokens, ecfg === EFFORTS.high ? 4000 : 0);
@@ -1050,10 +1107,15 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
           return askDeepseek(eng);
         };
         let r;
-        try { r = await ask(engine); }
+        try { r = await ask(wantClaude && claudeOn ? "claude" : engine); }
         catch (e) { if (engine !== "deepseek-chat" && e.response && e.response.status >= 400 && e.response.status < 500 && e.response.status !== 402 && e.response.status !== 429) { engine = "deepseek-chat"; mcfg = { ...mcfg, name: `${mcfg.name} (standard mode)` }; logger.warn("deep model refused the request, using the standard one", e.response.status); r = await ask(engine); } else if (e.response && [400, 413, 422].includes(e.response.status)) { logger.warn("AI refused the conversation, shortening it and retrying", runId, e.response.status, JSON.stringify(e.response.data || "").slice(0, 300)); messages = repairMsgs(shrinkMsgs(messages, trail)); r = await ask(engine); } else throw e; }
         const u = r.data.usage || {}; if (u.prompt_cache_hit_tokens == null && u.prompt_tokens_details && u.prompt_tokens_details.cached_tokens != null) u.prompt_cache_hit_tokens = u.prompt_tokens_details.cached_tokens; tokens.calls++; if (r.config && /openrouter\.ai/.test(String(r.config.url || ""))) { tokens.orCalls++; tokens.orCost += Number(u.cost) || 0; noteSpend(u.cost); } tokens.input += Number(u.prompt_tokens) || 0; tokens.cached += Number(u.prompt_cache_hit_tokens) || 0; tokens.output += Number(u.completion_tokens) || 0;
-        const stepPts = (await pointsFor({ input: u.prompt_tokens, cached: u.prompt_cache_hit_tokens, output: u.completion_tokens })) * mcfg.mult * ecfg.mult; ptsTotal += stepPts;
+        let stepPts;
+        if (r.claude) { // Claude is paid by what it really cost
+          const usd = Number(u.cost) > 0 ? Number(u.cost) : Math.max(0, (u.prompt_tokens || 0) - (u.prompt_cache_hit_tokens || 0)) * PRO_RATES.input + (u.prompt_cache_hit_tokens || 0) * PRO_RATES.cached + (u.completion_tokens || 0) * PRO_RATES.output;
+          claudeUsd += usd; stepPts = Math.max(0.5, usd / (await pricing()).usdPerPoint) * ecfg.mult; tokens.claudeCalls = (tokens.claudeCalls || 0) + 1;
+        } else stepPts = (await pointsFor({ input: u.prompt_tokens, cached: u.prompt_cache_hit_tokens, output: u.completion_tokens })) * mcfg.mult * ecfg.mult;
+        ptsTotal += stepPts;
         const pay = await charge(uid, stepPts, { coins: !!run.payCoins });
         if (!pay.ok) { await finish("done", "I have used up your allowance for now, so I am stopping here. It refills in a few hours, or you can keep going with G coins."); return; }
         const msg = r.data.choices[0].message || {};
@@ -1070,7 +1132,7 @@ const DAILY = { pay: 30, free: 80, chat: 150, see: 100, web: 150, file: 120, pus
         sigHist.push(sig); if (sigHist.length > 8) sigHist.shift();
         const cycling = sigHist.length >= 6 && outHist.length >= 5 && new Set(sigHist.slice(-6)).size <= 2 && new Set(outHist.slice(-5)).size <= 2;
         if (sameRuns >= 2 || cycling) {
-          stuck++;
+          stuck++; if (mcfg.engine === "auto") escalated = true; // a stuck job moves up to Claude
           const tried = trail.slice(-10).map((t) => `${t.name}${t.what ? ` (${t.what})` : ""}${t.ok ? "" : " - failed"}`).join("; ");
           if (stuck >= 4) { await finish("done", `${said ? said + "\n\n" : ""}I got stuck going in circles, so I stopped instead of wasting your time.${tried ? ` What I tried: ${tried}.` : ""} Tell me what to try differently, or what you can see on your side.`); return; }
           for (const c of calls) messages.push({ role: "tool", tool_call_id: c.id, content: "Not run: this is the same step with the same result as before." });
@@ -1464,6 +1526,15 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
         if (num(a.count, 1, 50)) o.count = a.count;
         if (typeof a.ref === "string") o.ref = clip(a.ref, 100);
         if (act === "commit") { if (typeof a.message !== "string" || !a.message.trim() || a.message.length > 500) return null; o.message = a.message; }
+        return o;
+      }
+      case "mcp_local": {
+        const act = String(a.action || "");
+        if (!["servers", "tools", "call"].includes(act)) return null;
+        const o = { action: act };
+        if (act !== "servers") { if (typeof a.server !== "string" || !/^[\w-]{1,40}$/.test(a.server)) return null; o.server = a.server; }
+        if (act === "tools" && a.query) o.query = clip(a.query, 80);
+        if (act === "call") { if (typeof a.tool !== "string" || !a.tool || a.tool.length > 120) return null; o.tool = a.tool; const args = a.args && typeof a.args === "object" && !Array.isArray(a.args) ? a.args : {}; if (JSON.stringify(args).length > 60000) return null; o.args = args; }
         return o;
       }
       case "run_tests": return { path: clip(a.path, 500), command: clip(a.command, 1000), timeout_s: num(a.timeout_s, 1, 600) ? a.timeout_s : 300 };
@@ -1932,6 +2003,10 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             await ref.set({ ownerUid: uid, title: clip(body.title, 100) || "Shared from Dwenlite", text, images, created: Date.now(), expires: Date.now() + 30 * 86400000 });
             return res.status(200).json({ id: ref.id });
           }
+          if (action === "mcp_list") { return res.status(200).json({ servers: (await mcp.getServers(db, uid)).map(mcp.view) }); }
+          if (action === "mcp_save") { try { const r = await mcp.saveServer(db, uid, { id: body.id, name: body.name, url: body.url, header: body.header, token: body.token, enabled: body.enabled }); return res.status(200).json({ ok: true, ...r }); } catch (e) { return res.status(400).json({ error: clip(e.message, 200) }); } }
+          if (action === "mcp_delete") { await mcp.deleteServer(db, uid, String(body.id || "")); return res.status(200).json({ ok: true }); }
+          if (action === "mcp_test") { try { const list = await mcp.getServers(db, uid); const sv = list.find((x) => x.id === body.id); if (!sv) return res.status(404).json({ error: "Not found." }); const tl = await mcp.listTools(sv, true); return res.status(200).json({ ok: true, count: tl.length, tools: tl.slice(0, 40).map((t) => t.name) }); } catch (e) { return res.status(200).json({ ok: false, error: clip(e.message, 200) }); } }
           if (action === "routine_list") {
             const q = await db.collection("homeRoutines").where("ownerUid", "==", uid).get();
             return res.status(200).json({ routines: q.docs.map((d) => { const x = d.data(); return { id: d.id, name: x.name, prompt: x.prompt, deviceId: x.deviceId || "", schedule: x.schedule || null, trigger: x.trigger || null, once: !!x.once, hasHook: !!x.hookHash, allowActions: !!x.allowActions, watch: !!x.watch, enabled: x.enabled !== false, nextRun: x.nextRun && x.nextRun < NEVER ? x.nextRun : 0, lastRun: x.lastRun || 0, lastStatus: x.lastStatus || "", lastText: x.lastText || "", running: !!(x.running && Date.now() - x.running < 600000) }; }).sort((a, b) => a.name.localeCompare(b.name)) });
@@ -2299,7 +2374,7 @@ try { const lapsed = await db.collection("homeWatches").where("status", "==", "a
             if (!out.ok) return res.status(200).json({ ok: false, status: out.status || out.why, error: out.status === "abandoned" || out.status === "failed" ? "The payment was not completed." : "The payment has not been confirmed yet." });
             return res.status(200).json(out);
           }
-          if (action === "models_get") return res.status(200).json({ models: Object.entries(MODELS).map(([id, m]) => ({ id, name: m.name, under: m.under, blurb: m.blurb, mult: m.mult })), efforts: Object.entries(EFFORTS).map(([id, e]) => ({ id, name: e.name, blurb: e.blurb, mult: e.mult })) });
+          if (action === "models_get") return res.status(200).json({ models: Object.entries(MODELS).map(([id, m]) => ({ id, name: m.name, under: m.under, blurb: m.blurb, mult: m.shown || m.mult })), efforts: Object.entries(EFFORTS).map(([id, e]) => ({ id, name: e.name, blurb: e.blurb, mult: e.mult })) });
           if (action === "usage_get") return res.status(200).json(await usageState(uid));
           if (action === "usage_set") { await settingsRef(uid).set({ autoCoins: body.autoCoins === true }, { merge: true }); return res.status(200).json({ ok: true }); }
           if (action === "autonomy_get") { const st = await getSettings(uid); const { lastRun, day, count, pushDay, pushCount, busyUntil, ...a } = normAutonomy(st.autonomy); const fv = st.freeView; return res.status(200).json({ ...a, lastRun, busy: Date.now() < busyUntil, view: Date.now() < busyUntil && fv && Date.now() - fv.at < 180000 ? { id: fv.deviceId, name: fv.name } : null }); }

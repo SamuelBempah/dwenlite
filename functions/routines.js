@@ -55,6 +55,8 @@ function allowedUnattended(name, args = {}, allowActions = false) {
   if (SAFE.always.has(name)) return true;
   if (name === "browser") return allowActions || SAFE.browser.has(args.action);
   if (name === "github") return allowActions || !["create_issue", "comment"].includes(args.action);
+  if (name === "mcp") return allowActions || ["servers", "tools"].includes(args.action);
+  if (name === "mcp_local") return allowActions || ["servers", "tools"].includes(args.action);
   if (name === "git") return allowActions || SAFE.git.has(args.action);
   if (name === "android") return allowActions || SAFE.android.has(args.action);
   if (name === "document") return allowActions || args.action === "read";
